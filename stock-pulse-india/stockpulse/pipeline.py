@@ -1,0 +1,76 @@
+"""End-to-end scan: prices -> features -> model -> research on the shortlist."""
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+from . import data, research
+from .features import build_panel, heat_score
+from .model import ModelReport, train_and_test
+from .universe import NAMES, SECTORS, UNIVERSE
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class ScanResult:
+    mode: str
+    exchange: str
+    as_of: pd.Timestamp
+    scores: pd.DataFrame                      # one row per stock, today's features + p_technical
+    report: ModelReport
+    research: dict[str, dict[str, research.SourceResult]]
+    prices: dict[str, pd.DataFrame]
+    index_close: pd.Series
+    skipped: list[str] = field(default_factory=list)
+
+
+def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon: int = 20,
+             symbols: list[str] | None = None, progress=None) -> ScanResult:
+    """mode: 'demo' (made-up data, works offline) or 'live' (Yahoo, NSE, Google News, Reddit)."""
+    symbols = symbols or [s for s, _, _ in UNIVERSE]
+    say = progress or (lambda frac, msg: log.info(msg))
+
+    say(0.05, "Downloading price history…")
+    if mode == "live":
+        prices, index_close, skipped = data.fetch_prices(symbols, exchange)
+    else:
+        prices, index_close, skipped = data.demo_prices(symbols)
+    if len(prices) < 10:
+        raise RuntimeError(f"Only {len(prices)} stocks had usable price data. "
+                           "Check your internet connection, or try Demo mode.")
+
+    say(0.25, "Training and testing the price & volume model…")
+    panel = build_panel(prices, index_close, horizon)
+    _, report, today = train_and_test(panel, horizon)
+    today["heat"] = today.apply(heat_score, axis=1)
+    today["company"] = today["symbol"].map(NAMES)
+    today["sector"] = today["symbol"].map(SECTORS)
+    today = today.sort_values("p_technical", ascending=False).reset_index(drop=True)
+
+    # Shortlist: best model probability, with a few of the hottest stocks added too.
+    shortlist = list(today.head(top_k)["symbol"])
+    for s in today.nlargest(max(3, top_k // 5), "heat")["symbol"]:
+        if s not in shortlist:
+            shortlist.append(s)
+
+    say(0.45, f"Researching {len(shortlist)} shortlisted stocks…")
+    fn = research.research_live if mode == "live" else research.research_demo
+    nse = research.NSESession() if mode == "live" else None
+    results: dict[str, dict] = {}
+
+    def one(sym):
+        return sym, fn(sym, NAMES.get(sym, sym), SECTORS.get(sym, ""), exchange=exchange, nse=nse)
+
+    # Few workers: NSE and Reddit rate-limit aggressive clients.
+    with ThreadPoolExecutor(max_workers=4 if mode == "live" else 8) as ex:
+        for i, (sym, res) in enumerate(ex.map(one, shortlist)):
+            results[sym] = res
+            say(0.45 + 0.5 * (i + 1) / len(shortlist), f"Researched {sym}")
+
+    say(1.0, "Done")
+    return ScanResult(mode, exchange, pd.Timestamp(today["date"].max()), today, report,
+                      results, prices, index_close, skipped)

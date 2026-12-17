@@ -1,0 +1,95 @@
+"""Combine the price/volume probability with the research sources.
+
+Works in log-odds, the natural scale for adding evidence:
+
+    logit(p_final) = logit(p_technical)
+                     + sum over sources:  weight * score * confidence * NUDGE
+                     - RED_FLAG_PENALTY * number_of_red_flags
+
+With the default weight of 1, a source that is fully bullish and fully confident
+moves a 50% stock to about 60%. The weights are adjustable in the sidebar: only
+the technical model is tested against history, so these nudges are judgment.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from .research import SOURCES, SourceResult
+
+NUDGE = 0.4
+RED_FLAG_PENALTY = 0.35
+AGREE_THRESHOLD = 0.15  # a source "agrees" (bullish) above this score
+
+DEFAULT_WEIGHTS = {
+    "fundamentals": 1.0, "debt": 0.7, "analysts": 0.8, "delivery": 0.6,
+    "filings": 0.6, "news": 0.8, "forums": 0.4,
+}
+
+
+def logit(p: float) -> float:
+    p = float(np.clip(p, 1e-4, 1 - 1e-4))
+    return float(np.log(p / (1 - p)))
+
+
+def sigmoid(x: float) -> float:
+    return float(1 / (1 + np.exp(-x)))
+
+
+def technical_vote(p_tech: float, base_rate: float) -> float:
+    """Express the model probability as a -1..1 score relative to the average stock."""
+    return float(np.clip((p_tech - base_rate) / 0.1, -1, 1))
+
+
+def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResult],
+                weights: dict[str, float] | None = None,
+                red_flag_penalty: float = RED_FLAG_PENALTY) -> dict:
+    weights = weights or DEFAULT_WEIGHTS
+    x = logit(p_tech)
+    votes = {"technical": technical_vote(p_tech, base_rate)}
+    flags: list[str] = []
+    contributions = {}
+    for src, r in research.items():
+        w = weights.get(src, 0.0)
+        c = w * r.score * r.confidence * NUDGE
+        contributions[src] = c
+        x += c
+        if r.confidence > 0:
+            votes[src] = r.score
+        flags.extend(r.red_flags)
+    flags = sorted(set(flags))
+    x -= red_flag_penalty * len(flags)
+    p_final = sigmoid(x)
+    available = [s for s in SOURCES if s in votes]
+    agree = [s for s in available if votes[s] > AGREE_THRESHOLD]
+    edge = p_final - base_rate
+    return {
+        "p_final": p_final,
+        "edge": edge,
+        "agree_count": len(agree),
+        "sources_available": len(available),
+        "agreeing": agree,
+        "votes": votes,
+        "contributions": contributions,
+        "red_flags": flags,
+        # Ranking: beat the average by a lot, with many independent sources agreeing.
+        "conviction": 100 * edge + 1.5 * len(agree) - 3 * len(flags),
+    }
+
+
+def combine_all(scores: pd.DataFrame, base_rate: float,
+                research_by_symbol: dict[str, dict[str, SourceResult]],
+                weights: dict[str, float] | None = None,
+                red_flag_penalty: float = RED_FLAG_PENALTY) -> pd.DataFrame:
+    """scores: one row per symbol with at least p_technical. Returns it enriched and ranked."""
+    rows = []
+    for _, r in scores.iterrows():
+        res = research_by_symbol.get(r["symbol"], {})
+        c = combine_one(r["p_technical"], base_rate, res, weights, red_flag_penalty)
+        row = r.to_dict() | {k: v for k, v in c.items() if k not in ("votes", "contributions")}
+        row["researched"] = bool(res)
+        for s in SOURCES:
+            row[f"vote_{s}"] = c["votes"].get(s, np.nan)
+        rows.append(row)
+    out = pd.DataFrame(rows)
+    return out.sort_values(["researched", "conviction"], ascending=[False, False]).reset_index(drop=True)
