@@ -1,0 +1,78 @@
+# Daily Stock Pulse India scan that emails the top picks.
+# It does nothing until these repository secrets are set
+# (Settings → Secrets and variables → Actions → New repository secret):
+#   SMTP_USER, SMTP_PASSWORD, ALERT_TO
+# Optional repository variables (same page, "Variables" tab):
+#   ALERT_MIN_PROB, ALERT_MIN_AGREE, ALERT_MAX_PICKS, ALERT_EXCHANGE (NSE or BSE)
+name: Stock Pulse alerts
+
+on:
+  schedule:
+    - cron: "17 11 * * 1-5"   # 16:47 IST, Monday to Friday, after the market closes
+  workflow_dispatch:           # "Run workflow" button on the Actions tab
+    inputs:
+      dry_run:
+        description: "Print the email instead of sending it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: stock-pulse-india
+    env:
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      ALERT_TO: ${{ secrets.ALERT_TO }}
+      SMTP_HOST: ${{ vars.SMTP_HOST || 'smtp.gmail.com' }}
+      SMTP_PORT: ${{ vars.SMTP_PORT || '587' }}
+      ALERT_MIN_PROB: ${{ vars.ALERT_MIN_PROB || '0.60' }}
+      ALERT_MIN_AGREE: ${{ vars.ALERT_MIN_AGREE || '5' }}
+      ALERT_MAX_PICKS: ${{ vars.ALERT_MAX_PICKS || '10' }}
+      ALERT_STATE_FILE: ${{ github.workspace }}/.alert-state/last_alert.json
+    steps:
+      - name: Check email is set up
+        id: check
+        working-directory: .
+        run: |
+          if [ -z "$SMTP_USER" ] || [ -z "$SMTP_PASSWORD" ] || [ -z "$ALERT_TO" ]; then
+            echo "Email secrets are not set; skipping. See the comments at the top of this file."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true' || inputs.dry_run
+
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.ready == 'true' || inputs.dry_run
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: stock-pulse-india/requirements.txt
+
+      - name: Remember which picks were sent last time
+        if: steps.check.outputs.ready == 'true' || inputs.dry_run
+        uses: actions/cache@v4
+        with:
+          path: .alert-state
+          key: alert-state-${{ github.run_id }}
+          restore-keys: alert-state-
+
+      - name: Install
+        if: steps.check.outputs.ready == 'true' || inputs.dry_run
+        run: pip install -r requirements.txt
+
+      - name: Scan and email
+        if: steps.check.outputs.ready == 'true' || inputs.dry_run
+        run: >
+          python send_alerts.py --mode live
+          --exchange "${{ vars.ALERT_EXCHANGE || 'NSE' }}"
+          ${{ inputs.dry_run && '--dry-run' || '' }}
