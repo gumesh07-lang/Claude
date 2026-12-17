@@ -9,6 +9,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+import os
+
+from stockpulse import alerts
 from stockpulse.combine import DEFAULT_WEIGHTS, RED_FLAG_PENALTY, combine_all, combine_one
 from stockpulse.features import FEATURE_LABELS
 from stockpulse.pipeline import run_scan
@@ -35,7 +38,7 @@ exchange = st.sidebar.radio("Exchange", ["NSE", "BSE"], horizontal=True)
 horizon = st.sidebar.select_slider("Look-ahead (trading days)", [5, 10, 20, 40, 60], value=20,
                                    help="'Likely to rise' means higher than today after this many trading days.")
 top_k = st.sidebar.slider("Stocks to research in depth", 10, 60, 30, step=5)
-page = st.sidebar.radio("Screen", ["Top picks", "Deep dive", "Backtest", "Method"])
+page = st.sidebar.radio("Screen", ["Top picks", "Deep dive", "Backtest", "Email alerts", "Method"])
 
 with st.sidebar.expander("Source weights", expanded=False):
     st.caption("How strongly each source nudges the probability. 0 = ignore.")
@@ -235,6 +238,56 @@ elif page == "Backtest":
     imp = rep.importance.head(12).rename(index=FEATURE_LABELS)[::-1]
     r.plotly_chart(px.bar(x=imp.values, y=imp.index, orientation="h", title="What the model relies on",
                           labels={"x": "Importance", "y": ""}), width="stretch")
+
+elif page == "Email alerts":
+    st.title("Email alerts")
+    st.caption("Get the top picks by email. Send one now from here, or schedule `send_alerts.py` "
+               "to run every day (see the README).")
+
+    # Settings: Streamlit secrets (.streamlit/secrets.toml) first, then environment variables.
+    env = dict(os.environ)
+    try:
+        env.update({k: str(v) for k, v in st.secrets.items() if isinstance(v, (str, int, float))})
+    except Exception:  # noqa: BLE001 - no secrets file
+        pass
+    default = alerts.AlertCriteria.from_env(env)
+    c1, c2, c3, c4 = st.columns(4)
+    crit = alerts.AlertCriteria(
+        min_prob=c1.slider("Minimum probability", 0.50, 0.85, default.min_prob, 0.01, format="%.2f"),
+        min_agree=c2.slider("Sources agreeing (of 8)", 0, 8, default.min_agree),
+        max_picks=c3.slider("At most", 1, 30, default.max_picks),
+        allow_flags=c4.toggle("Include stocks with warning signs", default.allow_flags),
+    )
+    picks = alerts.select_picks(table, crit)
+    previous = alerts.load_previous()
+    subject, text, body = alerts.build_email(picks, base, scan.as_of, exchange, horizon, mode, crit, previous)
+
+    try:
+        settings = alerts.EmailSettings.from_env(env)
+        st.success(f"Email is set up: sending from **{settings.sender}** to **{', '.join(settings.to)}**.")
+        if st.button(f"✉️ Send this alert now ({len(picks)} pick{'s' * (len(picks) != 1)})", type="primary"):
+            try:
+                alerts.send_email(settings, subject, text, body)
+                alerts.save_sent(list(picks["symbol"]))
+                st.toast("Alert sent")
+                st.success("Sent. Check your inbox (and spam folder the first time).")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Sending failed: {e}")
+    except ValueError as e:
+        st.info(f"{e}")
+        with st.expander("How to set up email (2 minutes, Gmail)", expanded=True):
+            st.markdown(
+                "1. Turn on 2-Step Verification for your Google account.\n"
+                "2. Create an **app password** at https://myaccount.google.com/apppasswords "
+                "(name it *Stock Pulse*). Google shows a 16-letter password once.\n"
+                "3. In the `stock-pulse-india` folder, create `.streamlit/secrets.toml` containing:\n"
+                "```toml\nSMTP_USER = \"you@gmail.com\"\nSMTP_PASSWORD = \"your 16-letter app password\"\n"
+                "ALERT_TO = \"you@gmail.com\"\n```\n"
+                "4. Restart the dashboard. This file is never uploaded to GitHub (it's in `.gitignore`).")
+
+    st.subheader("Preview")
+    st.markdown(f"**Subject:** {subject}")
+    st.html(body)
 
 else:
     st.title("Method")

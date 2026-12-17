@@ -19,6 +19,7 @@ Warning signs (fraud, investigations, pledged shares, high debt) pull the probab
 |---|---|
 | **Top picks** | Heat against probability chart, a grid of which sources agree, a ranking table you can download as CSV |
 | **Deep dive** | Price chart, how each source moved the probability, every signal and headline for one stock |
+| **Email alerts** | Choose criteria, preview the email, send it now |
 | **Backtest** | The model's accuracy on the unseen test period, a top-10 strategy against all stocks, a calibration check |
 | **Method** | How it all works, and its limits |
 
@@ -37,6 +38,40 @@ Your browser opens the dashboard. It starts in **Demo** mode (made-up data, work
 
 Run the tests with `python -m pytest`.
 
+## Email alerts
+
+An alert lists the researched stocks that pass your criteria. By default those are:
+- a final probability of at least 60%
+- at least 5 of the 8 sources agreeing
+- no warning signs
+
+Picks that are new since the last alert are marked **NEW**, and stocks that stopped qualifying are listed at the bottom.
+
+**1. Set up email (Gmail, about 2 minutes).**
+1. Turn on 2-Step Verification for your Google account.
+2. Create an **app password** at https://myaccount.google.com/apppasswords. Google shows a 16-letter password once. Don't use your normal password.
+3. In the `stock-pulse-india` folder, create `.streamlit/secrets.toml`:
+   ```toml
+   SMTP_USER = "you@gmail.com"
+   SMTP_PASSWORD = "your 16-letter app password"
+   ALERT_TO = "you@gmail.com"          # several: "a@x.com, b@y.com"
+   ```
+   This file is in `.gitignore`, so it is never uploaded. For other providers, also set `SMTP_HOST` and `SMTP_PORT`.
+
+**2. Send alerts.** Pick whichever suits you:
+
+- **From the dashboard:** open the *Email alerts* screen, adjust the criteria, check the preview, and click **Send this alert now**.
+- **From the command line**, for scheduling on your own computer. `send_alerts.py` reads its settings from environment variables, not from `secrets.toml`:
+  ```bash
+  export SMTP_USER=you@gmail.com SMTP_PASSWORD='app password' ALERT_TO=you@gmail.com
+  python send_alerts.py                 # live scan; emails only if a stock qualifies
+  python send_alerts.py --dry-run       # print the email instead of sending
+  python send_alerts.py --only-new      # email only when there is a new pick
+  python send_alerts.py --min-prob 0.65 --min-agree 6 --exchange BSE
+  ```
+  To run it every weekday after the market closes, use cron on Mac or Linux, or Task Scheduler on Windows.
+- **On GitHub, free, with no computer left on.** The workflow `.github/workflows/stock-pulse-alerts.yml` runs a live scan at 4:47 pm IST every weekday. It stays off until you add three repository **secrets** under *Settings → Secrets and variables → Actions*: `SMTP_USER`, `SMTP_PASSWORD` and `ALERT_TO`. To change the criteria, add **variables** on the same page: `ALERT_MIN_PROB`, `ALERT_MIN_AGREE`, `ALERT_MAX_PICKS` and `ALERT_EXCHANGE`. To try it straight away, open *Actions → Stock Pulse alerts → Run workflow*. GitHub pauses scheduled workflows in a repository that has had no activity for 60 days. Re-enable it on the Actions tab.
+
 ## Project layout
 
 ```
@@ -48,6 +83,8 @@ stockpulse/model.py     the model, the time-split test and calibration
 stockpulse/research.py  company figures, debt, analysts, NSE, news, Reddit
 stockpulse/combine.py   combining the evidence into one probability
 stockpulse/pipeline.py  runs the whole scan
+stockpulse/alerts.py    choosing alert picks, building and sending the email
+send_alerts.py          scan + email from the command line (for scheduling)
 METHOD.md               the explanation shown on the Method screen
 ```
 
@@ -60,4 +97,4 @@ METHOD.md               the explanation shown on the Method screen
 
 ## Ideas for later
 
-NSE bulk and block deals, pledged-share data, an AI read of filings and earnings calls, email or Telegram alerts, a scheduled daily scan.
+NSE bulk and block deals, pledged-share data, an AI read of filings and earnings calls, Telegram alerts.

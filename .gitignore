@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 .DS_Store
+
+# Never commit email passwords
+stock-pulse-india/.streamlit/secrets.toml
+.streamlit/secrets.toml
