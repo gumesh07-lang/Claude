@@ -1,0 +1,241 @@
+"""Stock Pulse India dashboard.  Run:  streamlit run app.py"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+from stockpulse.combine import DEFAULT_WEIGHTS, RED_FLAG_PENALTY, combine_all, combine_one
+from stockpulse.features import FEATURE_LABELS
+from stockpulse.pipeline import run_scan
+from stockpulse.research import SOURCE_LABELS, SOURCES
+
+st.set_page_config(page_title="Stock Pulse India", page_icon="📈", layout="wide")
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def cached_scan(mode: str, exchange: str, top_k: int, horizon: int):
+    bar = st.progress(0.0, "Starting…")
+    res = run_scan(mode, exchange, top_k, horizon, progress=lambda f, m: bar.progress(min(f, 1.0), m))
+    bar.empty()
+    return res
+
+
+# ---------------------------------------------------------------- sidebar
+st.sidebar.title("📈 Stock Pulse India")
+mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=0,
+                              help="Live downloads from Yahoo Finance, NSE, Google News and Reddit. "
+                                   "Demo works offline so you can explore the screens.")
+mode = "live" if mode_label == "Live" else "demo"
+exchange = st.sidebar.radio("Exchange", ["NSE", "BSE"], horizontal=True)
+horizon = st.sidebar.select_slider("Look-ahead (trading days)", [5, 10, 20, 40, 60], value=20,
+                                   help="'Likely to rise' means higher than today after this many trading days.")
+top_k = st.sidebar.slider("Stocks to research in depth", 10, 60, 30, step=5)
+page = st.sidebar.radio("Screen", ["Top picks", "Deep dive", "Backtest", "Method"])
+
+with st.sidebar.expander("Source weights", expanded=False):
+    st.caption("How strongly each source nudges the probability. 0 = ignore.")
+    weights = {s: st.slider(SOURCE_LABELS[s], 0.0, 2.0, DEFAULT_WEIGHTS[s], 0.1, key=f"w_{s}")
+               for s in DEFAULT_WEIGHTS}
+    penalty = st.slider("Penalty per warning sign", 0.0, 1.0, RED_FLAG_PENALTY, 0.05)
+
+if st.sidebar.button("🔄 Re-run scan"):
+    cached_scan.clear()
+
+try:
+    scan = cached_scan(mode, exchange, top_k, horizon)
+except Exception as e:  # noqa: BLE001
+    st.error(f"The scan failed: {e}")
+    st.stop()
+
+base = scan.report.base_rate
+table = combine_all(scan.scores, base, scan.research, weights, penalty)
+
+if mode == "demo":
+    st.warning("**Demo mode:** prices, news and company figures are made up. Switch to *Live* in the sidebar for real data.")
+st.sidebar.caption(f"Data up to {scan.as_of:%d %b %Y} · {len(scan.scores)} stocks"
+                   + (f" · {len(scan.skipped)} skipped" if scan.skipped else ""))
+st.sidebar.caption("Not investment advice. Probabilities are estimates and can be wrong.")
+
+
+def pct(x):
+    return "–" if pd.isna(x) else f"{x:.0%}"
+
+
+# ---------------------------------------------------------------- pages
+if page == "Top picks":
+    st.title("Top picks")
+    st.caption(f"Probability that the price is higher in {horizon} trading days. "
+               f"The average stock's probability is **{base:.0%}**.")
+    res = table[table["researched"]]
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Stocks scanned", len(table))
+    c2.metric("Researched in depth", len(res))
+    c3.metric("Beat the average", int((res["edge"] > 0).sum()))
+    c4.metric("With warning signs", int(res["red_flags"].map(len).gt(0).sum()))
+
+    fig = px.scatter(res, x="heat", y="p_final", size=res["agree_count"].clip(lower=1),
+                     color="sector", hover_name="company",
+                     hover_data={"symbol": True, "p_final": ":.0%", "heat": ":.0f", "agree_count": True},
+                     labels={"heat": "Heat right now (0-100)", "p_final": "Probability of rising"})
+    fig.add_hline(y=base, line_dash="dot", annotation_text="average stock")
+    fig.add_vline(x=50, line_dash="dot")
+    fig.update_yaxes(tickformat=".0%")
+    fig.update_layout(height=480, legend_title_text="Sector")
+    st.plotly_chart(fig, width="stretch")
+    st.caption("Top-right = hot now **and** likely to rise. Bubble size = number of sources that agree.")
+
+    st.subheader("Which sources agree")
+    grid = res.set_index("symbol")[[f"vote_{s}" for s in SOURCES]].head(25)
+    grid.columns = [SOURCE_LABELS[s] for s in SOURCES]
+    hm = go.Figure(go.Heatmap(z=grid.values, x=grid.columns, y=grid.index, zmin=-1, zmax=1,
+                              colorscale="RdYlGn", colorbar_title="bearish ↔ bullish",
+                              hovertemplate="%{y} · %{x}: %{z:.2f}<extra></extra>"))
+    hm.update_layout(height=26 * len(grid) + 120, yaxis_autorange="reversed", margin=dict(t=20))
+    st.plotly_chart(hm, width="stretch")
+    st.caption("Grey/blank = no data from that source.")
+
+    st.subheader("Ranking")
+    show = pd.DataFrame({
+        "Symbol": res["symbol"], "Company": res["company"], "Sector": res["sector"],
+        "Price": res["close"].round(2), "Heat": res["heat"],
+        "Model probability": res["p_technical"], "Final probability": res["p_final"],
+        "vs average": res["edge"], "Sources agreeing": res["agree_count"].astype(str) + " / "
+        + res["sources_available"].astype(str),
+        "Warning signs": res["red_flags"].map(lambda f: "; ".join(f) if f else ""),
+        "1-month return": res["ret_20d"], "Volume vs 50-day": res["vol_ratio_5_50"],
+    })
+    st.dataframe(show, hide_index=True, width="stretch", column_config={
+        "Model probability": st.column_config.NumberColumn(format="percent"),
+        "Final probability": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
+        "vs average": st.column_config.NumberColumn(format="percent"),
+        "1-month return": st.column_config.NumberColumn(format="percent"),
+        "Volume vs 50-day": st.column_config.NumberColumn(format="%.1fx"),
+    })
+    st.download_button("⬇️ Download CSV", show.to_csv(index=False).encode(),
+                       f"stock-pulse-{exchange}-{scan.as_of:%Y%m%d}.csv", "text/csv")
+
+    with st.expander("All scanned stocks (price & volume model only)"):
+        rest = table[["symbol", "company", "sector", "heat", "p_technical"]].sort_values("p_technical", ascending=False)
+        st.dataframe(rest, hide_index=True, width="stretch",
+                     column_config={"p_technical": st.column_config.NumberColumn("Model probability", format="percent")})
+
+elif page == "Deep dive":
+    st.title("Deep dive")
+    options = list(table["symbol"])
+    sym = st.selectbox("Stock", options, format_func=lambda s: f"{s} · {table.set_index('symbol').loc[s, 'company']}")
+    row = table.set_index("symbol").loc[sym]
+    research = scan.research.get(sym, {})
+    combo = combine_one(row["p_technical"], base, research, weights, penalty)
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Final probability", pct(combo["p_final"]), f"{combo['edge']:+.1%} vs average")
+    c2.metric("Model probability", pct(row["p_technical"]))
+    c3.metric("Heat", f"{row['heat']:.0f} / 100")
+    c4.metric("Sources agreeing", f"{combo['agree_count']} / {combo['sources_available']}")
+    for f in combo["red_flags"]:
+        st.error(f"⚠️ {f}")
+    if not research:
+        st.info("Not in the researched shortlist: only the price & volume model applies. "
+                "Raise 'Stocks to research in depth' in the sidebar to include it.")
+
+    df = scan.prices[sym].tail(260)
+    fig = go.Figure()
+    fig.add_candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="Price")
+    for n, col in [(50, "#1f77b4"), (200, "#ff7f0e")]:
+        fig.add_scatter(x=df.index, y=scan.prices[sym]["Close"].rolling(n).mean().tail(260),
+                        name=f"{n}-day avg", line=dict(width=1.2, color=col))
+    fig.add_bar(x=df.index, y=df["Volume"], name="Volume", yaxis="y2", marker_color="rgba(120,120,120,.35)")
+    fig.update_layout(height=480, xaxis_rangeslider_visible=False, margin=dict(t=20),
+                      yaxis2=dict(overlaying="y", side="right", showgrid=False, range=[0, df["Volume"].max() * 4]))
+    st.plotly_chart(fig, width="stretch")
+
+    # Waterfall: how each source moved the probability
+    steps, labels, p = [], [], row["p_technical"]
+    x = np.log(p / (1 - p))
+    labels.append("Price & volume model"); steps.append(p)
+    for s in DEFAULT_WEIGHTS:
+        if s in combo["contributions"] and combo["contributions"][s] != 0:
+            new_p = 1 / (1 + np.exp(-(x + combo["contributions"][s])))
+            labels.append(SOURCE_LABELS[s]); steps.append(new_p - 1 / (1 + np.exp(-x)))
+            x += combo["contributions"][s]
+    if combo["red_flags"]:
+        new_x = x - penalty * len(combo["red_flags"])
+        labels.append("Warning signs"); steps.append(1 / (1 + np.exp(-new_x)) - 1 / (1 + np.exp(-x)))
+    wf = go.Figure(go.Waterfall(x=labels + ["Final"], y=steps + [None],
+                                measure=["absolute"] + ["relative"] * (len(steps) - 1) + ["total"],
+                                text=[f"{v:+.1%}" if i else f"{v:.0%}" for i, v in enumerate(steps)] + [pct(combo["p_final"])],
+                                textposition="outside"))
+    wf.update_yaxes(tickformat=".0%", range=[max(0, min(np.cumsum(steps)) - .1), min(1, max(np.cumsum(steps)) + .1)])
+    wf.update_layout(height=380, title="How each source moved the probability", margin=dict(t=50))
+    st.plotly_chart(wf, width="stretch")
+
+    st.subheader("Price & volume signals")
+    sig = pd.DataFrame({"Signal": [FEATURE_LABELS[k] for k in FEATURE_LABELS],
+                        "Value": [row.get(k, np.nan) for k in FEATURE_LABELS]})
+    st.dataframe(sig, hide_index=True, width="stretch",
+                 column_config={"Value": st.column_config.NumberColumn(format="%.3f")})
+
+    if research:
+        st.subheader("Research sources")
+        cols = st.columns(2)
+        for i, s in enumerate([s for s in SOURCES if s in research]):
+            r = research[s]
+            with cols[i % 2].container(border=True):
+                head = f"**{SOURCE_LABELS[s]}**"
+                if r.confidence > 0:
+                    head += f" · score {r.score:+.2f} · confidence {r.confidence:.0%}"
+                else:
+                    head += f" · no data ({r.error or 'unavailable'})"
+                st.markdown(head)
+                for k, v in r.details.items():
+                    if k == "headlines":
+                        for h in v:
+                            st.markdown(f"- {h}")
+                    else:
+                        st.markdown(f"{k}: **{v}**")
+                for f in r.red_flags:
+                    st.markdown(f":red[⚠️ {f}]")
+
+elif page == "Backtest":
+    rep = scan.report
+    st.title("How accurate has the model been?")
+    st.caption(f"Trained on {rep.train_start:%b %Y} to {rep.train_end:%b %Y}, then tested on "
+               f"{rep.test_start:%b %Y} to {rep.test_end:%b %Y}, a period it never saw. "
+               "Only the price & volume model can be tested this way; the research nudges are judgment.")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Ranking skill (AUC)", f"{rep.auc:.3f}", help="0.5 = coin flip, 1.0 = perfect. 0.52-0.56 is typical for real stock signals.")
+    c2.metric("Rose, all stocks", pct(rep.base_rate))
+    c3.metric("Rose, model's top 10%", pct(rep.top_decile_hit_rate),
+              f"{rep.top_decile_hit_rate - rep.base_rate:+.1%}")
+    c4.metric(f"Avg {horizon}-day return, top picks vs all",
+              f"{rep.top_n_avg_return:.2%}", f"{rep.top_n_avg_return - rep.universe_avg_return:+.2%} vs all")
+
+    if not rep.equity_curve.empty:
+        eq = rep.equity_curve.melt(id_vars="date", value_vars=["Model top picks", "All stocks (equal weight)"],
+                                   var_name="Strategy", value_name="Growth of ₹1")
+        st.plotly_chart(px.line(eq, x="date", y="Growth of ₹1", color="Strategy",
+                                title=f"Buy the top 10 every {horizon} days (before costs and taxes)"),
+                        width="stretch")
+
+    l, r = st.columns(2)
+    cal = rep.calibration
+    cf = go.Figure()
+    cf.add_scatter(x=[0.3, 0.7], y=[0.3, 0.7], mode="lines", line_dash="dot", name="Perfect")
+    cf.add_scatter(x=cal["predicted"], y=cal["actual"], mode="markers+lines", name="Model",
+                   marker_size=np.sqrt(cal["count"]).clip(6, 30), text=cal["count"],
+                   hovertemplate="predicted %{x:.0%}, actual %{y:.0%} (%{text} cases)<extra></extra>")
+    cf.update_layout(title="Does 60% mean 60%?", xaxis_title="Predicted", yaxis_title="Actually rose",
+                     xaxis_tickformat=".0%", yaxis_tickformat=".0%")
+    l.plotly_chart(cf, width="stretch")
+    imp = rep.importance.head(12).rename(index=FEATURE_LABELS)[::-1]
+    r.plotly_chart(px.bar(x=imp.values, y=imp.index, orientation="h", title="What the model relies on",
+                          labels={"x": "Importance", "y": ""}), width="stretch")
+
+else:
+    st.title("Method")
+    st.markdown((Path(__file__).parent / "METHOD.md").read_text(encoding="utf-8"))
