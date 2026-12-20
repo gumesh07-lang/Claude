@@ -68,7 +68,9 @@ class CalibratedModel:
         self.base = _make_model().fit(fit_part[cols], fit_part["target"])
         z = self._z(cal_part)
         platt = LogisticRegression().fit(z, cal_part["target"])
-        self.slope = float(platt.coef_[0][0])
+        # Calibration may only sharpen or soften the model, never flip it: a negative
+        # slope (from one noisy slice) would turn every ranking upside down.
+        self.slope = float(np.clip(platt.coef_[0][0], 0.1, 1.5))
         # Refit the trees on all rows now that the sharpness is learned.
         self.base = _make_model().fit(df[cols], df["target"])
         # The calibration slice may be a bull or bear phase; anchor the average
