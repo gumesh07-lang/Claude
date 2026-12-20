@@ -416,6 +416,8 @@ def fetch_forums(company: str, symbol: str) -> SourceResult:
 
 def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
                   nse: NSESession | None = None, delivery_table=None) -> dict[str, SourceResult]:
+    from . import screener
+
     out: dict[str, SourceResult] = {}
     try:
         info, cover = _yahoo(symbol, exchange)
@@ -425,6 +427,17 @@ def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
     except Exception as e:  # noqa: BLE001
         for s in ("fundamentals", "debt", "analysts"):
             out[s] = SourceResult(s, error=f"Yahoo: {e.__class__.__name__}")
+    # Screener.in is fuller and more current for Indian companies: prefer it where it works.
+    try:
+        page = screener.fetch(symbol)
+    except Exception:  # noqa: BLE001
+        page = None
+    if page:
+        f, dbt = screener.score_fundamentals(page), screener.score_debt(page, sector)
+        if f.confidence > 0:
+            out["fundamentals"] = f
+        if dbt.confidence > 0 or sector in {"Banks", "Financials", "Insurance"}:
+            out["debt"] = dbt
     nse = nse or NSESession()
     out["delivery"] = fetch_delivery(delivery_table, symbol)
     out["filings"] = fetch_filings(nse, symbol)

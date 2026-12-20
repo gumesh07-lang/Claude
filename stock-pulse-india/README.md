@@ -4,9 +4,9 @@ A dashboard that finds **BSE and NSE stocks that are hot right now and likely to
 
 It estimates, for each of about 110 liquid Indian stocks, the probability that the price is higher in about a month. It combines:
 
-- **Price & volume** (all stocks): momentum, moving averages, RSI, MACD, 52-week highs, volume spikes, buying versus selling volume, strength against the Nifty or Sensex. A machine-learning model learns from about 3 years of history and is tested on a later period it never saw.
-- **Company figures:** return on equity, margins, cash flow, growth, valuation, promoter and institutional holding
-- **Debt & equity:** debt-to-equity, interest coverage, current ratio
+- **Price & volume** (all stocks): momentum, moving averages, RSI, MACD, 52-week highs, volume spikes, buying versus selling volume, strength against the Nifty or Sensex. A machine-learning model learns from up to 10 years of history and is tested year by year on periods it never saw.
+- **Company figures** (from Screener.in, with Yahoo as a fallback): returns on equity and capital, quarterly sales and profit growth, margins, cash flow, valuation, and promoter and institutional holding trends
+- **Debt & equity:** debt-to-equity and interest coverage
 - **Analyst price targets**
 - **NSE delivery %** and **company filings**
 - **News** (Google News India) and **forums** (four Indian stock-market subreddits)
@@ -37,6 +37,20 @@ streamlit run app.py
 Your browser opens the dashboard. It starts in **Demo** mode (made-up data, works offline). Choose **Live** in the sidebar for real data. The first live scan takes a few minutes, mostly for the research step, and the result is then cached for 6 hours. Use **Re-run scan** to refresh.
 
 Run the tests with `python -m pytest`.
+
+## Reddit (optional, free)
+
+The forums source reads four Indian stock-market subreddits. Reddit only answers programs that log in with an API key:
+
+1. Signed in to Reddit, open https://www.reddit.com/prefs/apps and click **create another app**.
+2. Choose **script**, give it any name (for example *stock-pulse*), and put `http://localhost:8080` as the redirect URL. Click **create app**.
+3. The client ID is the short code under the app's name; the secret is labelled **secret**. Add both to `.streamlit/secrets.toml`:
+   ```toml
+   REDDIT_CLIENT_ID = "the short code"
+   REDDIT_CLIENT_SECRET = "the secret"
+   ```
+
+Without keys, the forums source shows "no data" and simply doesn't count.
 
 ## Email alerts
 
@@ -80,7 +94,8 @@ stockpulse/universe.py  the stock list (edit to add or remove stocks)
 stockpulse/data.py      price download (Yahoo Finance) and demo data
 stockpulse/features.py  price & volume signals
 stockpulse/model.py     the model, the time-split test and calibration
-stockpulse/research.py  company figures, debt, analysts, NSE, news, Reddit
+stockpulse/research.py  Yahoo figures, analysts, NSE, news, Reddit
+stockpulse/screener.py  company figures, debt and shareholding from Screener.in
 stockpulse/combine.py   combining the evidence into one probability
 stockpulse/pipeline.py  runs the whole scan
 stockpulse/alerts.py    choosing alert picks, building and sending the email
@@ -90,6 +105,7 @@ METHOD.md               the explanation shown on the Method screen
 
 ## Limits
 
+- On real NSE data (2019 to 2026) the price & volume model's top picks beat the average stock in 5 of 8 years, by a small margin. Treat its probabilities as a nudge, not a forecast.
 - Only the price & volume model is tested against history. How much the other sources move the probability is judgment; you can change the weights in the sidebar.
 - Free data has gaps. Yahoo's figures for Indian stocks can be out of date, and NSE and Reddit may block frequent requests. A source that fails shows "no data" and doesn't count.
 - Stock codes change after renames. Codes Yahoo doesn't recognise are skipped, so edit `stockpulse/universe.py` if a stock is missing.
@@ -97,4 +113,4 @@ METHOD.md               the explanation shown on the Method screen
 
 ## Ideas for later
 
-NSE bulk and block deals, pledged-share data, an AI read of filings and earnings calls, Telegram alerts.
+NSE bulk and block deals, pledged-share data (behind Screener.in's login), an AI read of filings and earnings calls, Telegram alerts.
