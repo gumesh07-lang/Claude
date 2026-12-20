@@ -54,6 +54,10 @@ The forums source always reads Moneycontrol's message boards, and adds four Indi
 
 Without keys, the forums source uses Moneycontrol alone.
 
+## Daily scan (for a fast dashboard)
+
+A full live scan is heavy: about 10 years of prices, a dozen model fits and research on 30+ stocks. The free Streamlit Cloud servers slow an app down when it does that, so GitHub does it instead. The workflow `.github/workflows/stock-pulse-scan.yml` runs both NSE and BSE at 18:13 IST every weekday and saves the results to the `scan-data` branch. The dashboard loads that saved scan in seconds when its settings match the defaults: a 20-day look-ahead and 30 stocks researched. With any other settings, or when you press **Re-run scan**, it runs a full scan itself. To refresh by hand, open *Actions → Stock Pulse daily scan → Run workflow*. If you set up Reddit, add the same two keys as repository secrets (`REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`) so the daily scan uses them too.
+
 ## Email alerts
 
 An alert lists the researched stocks that pass your criteria. By default those are:
@@ -103,6 +107,8 @@ stockpulse/combine.py   combining the evidence into one probability
 stockpulse/pipeline.py  runs the whole scan
 stockpulse/alerts.py    choosing alert picks, building and sending the email
 send_alerts.py          scan + email from the command line (for scheduling)
+publish_scan.py         the daily scan GitHub runs for the dashboard
+stockpulse/snapshot.py  saving and loading that scan
 METHOD.md               the explanation shown on the Method screen
 ```
 
