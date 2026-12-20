@@ -50,7 +50,7 @@ def main(argv=None) -> int:
             return 2
 
     scan = run_scan(a.mode, a.exchange, a.research, a.horizon)
-    table = combine_all(scan.scores, scan.report.base_rate, scan.research)
+    table = combine_all(scan.scores, scan.avg_prob, scan.research)
     picks = select_picks(table, criteria)
     previous = load_previous()
     new = set(picks["symbol"]) - previous
@@ -63,7 +63,7 @@ def main(argv=None) -> int:
         print("No new picks since the last alert; not sending.")
         return 0
 
-    subject, text, html_body = build_email(picks, scan.report.base_rate, scan.as_of, a.exchange,
+    subject, text, html_body = build_email(picks, scan.avg_prob, scan.as_of, a.exchange,
                                            a.horizon, a.mode, criteria, previous)
     if a.dry_run:
         print("\n" + text)

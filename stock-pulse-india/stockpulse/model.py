@@ -1,9 +1,9 @@
 """Price/volume model: learns P(stock rises over the next N days) from history.
 
-Honest testing: the data is split by date. The model is trained on the earlier
-part, a gap of `horizon` days is left out (so no training label peeks into the
-test period), and it is scored on the later part it never saw. For today's
-scores it is then refitted on all labelled history.
+Honest testing: walk-forward by calendar year. For each recent year the model is
+trained only on data that ended before that year (with a gap of `horizon` days,
+so no training label peeks into it) and scored on that year. For today's scores
+it is then refitted on all labelled history.
 """
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ class ModelReport:
     calibration: pd.DataFrame = field(default_factory=pd.DataFrame)
     equity_curve: pd.DataFrame = field(default_factory=pd.DataFrame)
     importance: pd.Series = field(default_factory=pd.Series)
+    yearly: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _make_model() -> HistGradientBoostingClassifier:
@@ -102,34 +103,71 @@ def model_columns() -> list[str]:
     return FEATURE_COLUMNS + [f"{c}_xs" for c in FEATURE_COLUMNS]
 
 
-def train_and_test(panel: pd.DataFrame, horizon: int = 20, test_fraction: float = 0.25,
-                   top_n: int = 10) -> tuple["CalibratedModel", ModelReport, pd.DataFrame]:
-    """Train on early dates, test on later ones, refit on everything.
+MAX_TRAIN_ROWS = 150_000  # subsample for speed; plenty for ~25 features
+
+
+def _subsample(df: pd.DataFrame, n: int = MAX_TRAIN_ROWS) -> pd.DataFrame:
+    return df if len(df) <= n else df.sample(n, random_state=1)
+
+
+def train_and_test(panel: pd.DataFrame, horizon: int = 20, max_test_years: int = 5,
+                   min_train_years: float = 2.0, top_n: int = 10
+                   ) -> tuple["CalibratedModel", ModelReport, pd.DataFrame]:
+    """Walk-forward test, then refit on everything.
+
+    For each of the last `max_test_years` calendar years (as many as the history
+    allows), train only on data that ended `horizon` days before that year began,
+    and score the year. One lucky or unlucky year can't decide the verdict.
 
     Returns (fitted model, report, today's scores with column p_technical).
     """
     panel = _cross_sectional(panel)
     cols = model_columns()
     labelled = panel.dropna(subset=["target"])
-    dates = np.sort(labelled["date"].unique())
     report = ModelReport()
-    if len(dates) < 4 * horizon:
-        raise ValueError("Not enough history to train the model.")
+    first = labelled["date"].min()
+    years = sorted(labelled["date"].dt.year.unique())
+    test_years = [y for y in years
+                  if (pd.Timestamp(f"{y}-01-01") - first).days >= 365 * min_train_years][-max_test_years:]
+    if not test_years:
+        raise ValueError("Not enough history to train and test the model.")
 
-    split = int(len(dates) * (1 - test_fraction))
-    train_dates = dates[: max(split - horizon, 1)]
-    test_dates = dates[split:]
-    tr = labelled[labelled["date"].isin(train_dates)]
-    te = labelled[labelled["date"].isin(test_dates)]
+    folds, yearly, last_model = [], [], None
+    for y in test_years:
+        start = pd.Timestamp(f"{y}-01-01")
+        cutoff = start - pd.Timedelta(days=int(horizon * 1.5))  # gap: no label overlaps the test year
+        tr = labelled[labelled["date"] < cutoff]
+        te = labelled[labelled["date"].dt.year == y]
+        if len(te) < 200 or tr["target"].nunique() < 2:
+            continue
+        m = CalibratedModel(horizon).fit(_subsample(tr), cols)
+        te = te.assign(p=m.predict_proba(te))
+        folds.append(te)
+        last_model = m
+        dts = np.sort(te["date"].unique())[::horizon]
+        sel = te[te["date"].isin(dts)]
+        top = sel.groupby("date", group_keys=False).apply(lambda d: d.nlargest(top_n, "p"))
+        yearly.append({
+            "Year": str(y),
+            "Ranking skill (AUC)": roc_auc_score(te["target"], te["p"]) if te["target"].nunique() > 1 else np.nan,
+            "Top picks avg return": top["fwd_ret"].mean(),
+            "All stocks avg return": sel["fwd_ret"].mean(),
+            "Top picks rose": top["target"].mean(),
+            "All stocks rose": sel["target"].mean(),
+        })
+        if report.train_end is None:
+            report.train_end = pd.Timestamp(tr["date"].max())
+    if not folds:
+        raise ValueError("Not enough history to train and test the model.")
+    te = pd.concat(folds)
+    report.yearly = pd.DataFrame(yearly)
+    report.yearly["Top picks beat all"] = report.yearly["Top picks avg return"] > report.yearly["All stocks avg return"]
 
-    m = CalibratedModel(horizon).fit(tr, cols)
-    p = m.predict_proba(te)
-    te = te.assign(p=p)
-
-    report.train_start, report.train_end = pd.Timestamp(train_dates[0]), pd.Timestamp(train_dates[-1])
-    report.test_start, report.test_end = pd.Timestamp(test_dates[0]), pd.Timestamp(test_dates[-1])
-    report.n_train, report.n_test = len(tr), len(te)
+    report.train_start = pd.Timestamp(first)
+    report.test_start, report.test_end = pd.Timestamp(te["date"].min()), pd.Timestamp(te["date"].max())
+    report.n_train, report.n_test = len(labelled), len(te)
     report.base_rate = float(te["target"].mean())
+    p = te["p"].to_numpy()
     if te["target"].nunique() > 1:
         report.auc = float(roc_auc_score(te["target"], p))
     report.accuracy = float(accuracy_score(te["target"], p > 0.5))
@@ -137,14 +175,15 @@ def train_and_test(panel: pd.DataFrame, horizon: int = 20, test_fraction: float 
     top = te[te.groupby("date")["p"].rank(pct=True) >= 0.9]
     report.top_decile_hit_rate = float(top["target"].mean())
 
-    te = te.assign(bucket=pd.cut(te["p"], [0, .35, .45, .5, .55, .6, .65, 1.0]))
+    edges = np.unique(np.quantile(p, np.linspace(0, 1, 8)))
+    te = te.assign(bucket=pd.cut(te["p"], edges, include_lowest=True))
     report.calibration = (te.groupby("bucket", observed=True)
                           .agg(predicted=("p", "mean"), actual=("target", "mean"), count=("p", "size"))
                           .reset_index().assign(bucket=lambda d: d["bucket"].astype(str)))
 
     # Non-overlapping rebalance every `horizon` days: buy the top_n, hold horizon days.
     rows = []
-    for d in test_dates[::horizon]:
+    for d in np.sort(te["date"].unique())[::horizon]:
         day = te[te["date"] == d]
         if len(day) < top_n:
             continue
@@ -159,15 +198,16 @@ def train_and_test(panel: pd.DataFrame, horizon: int = 20, test_fraction: float 
         curve["All stocks (equal weight)"] = (1 + curve["universe"]).cumprod()
     report.equity_curve = curve
 
-    sample = te.sample(min(len(te), 4000), random_state=1)
-    imp = permutation_importance(m.base, sample[cols], sample["target"], n_repeats=3,
+    last = folds[-1]
+    sample = last.sample(min(len(last), 4000), random_state=1)
+    imp = permutation_importance(last_model.base, sample[cols], sample["target"], n_repeats=3,
                                  random_state=1, scoring="roc_auc")
     importance = pd.Series(imp.importances_mean, index=cols)
     # Fold the cross-sectional twin into its raw feature for a readable chart.
     report.importance = (importance.groupby(lambda c: c.removesuffix("_xs")).sum()
                          .sort_values(ascending=False))
 
-    final = CalibratedModel(horizon).fit(labelled, cols)
+    final = CalibratedModel(horizon).fit(_subsample(labelled), cols)
     latest_date = panel["date"].max()
     today = panel[panel["date"] == latest_date].copy()
     today["p_technical"] = final.predict_proba(today)

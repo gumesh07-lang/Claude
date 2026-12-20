@@ -27,6 +27,16 @@ class ScanResult:
     index_close: pd.Series
     skipped: list[str] = field(default_factory=list)
 
+    @property
+    def avg_prob(self) -> float:
+        """Today's average model probability across all stocks: the 'average stock'."""
+        return float(self.scores["p_technical"].mean())
+
+    @property
+    def prob_spread(self) -> float:
+        """How spread out today's model probabilities are (std, with a floor)."""
+        return max(float(self.scores["p_technical"].std()), 0.005)
+
 
 def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon: int = 20,
              symbols: list[str] | None = None, progress=None) -> ScanResult:
@@ -60,10 +70,14 @@ def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon
     say(0.45, f"Researching {len(shortlist)} shortlisted stocks…")
     fn = research.research_live if mode == "live" else research.research_demo
     nse = research.NSESession() if mode == "live" else None
+    delivery = research.fetch_delivery_table() if mode == "live" else None
     results: dict[str, dict] = {}
 
     def one(sym):
-        return sym, fn(sym, NAMES.get(sym, sym), SECTORS.get(sym, ""), exchange=exchange, nse=nse)
+        kw = {"exchange": exchange, "nse": nse}
+        if mode == "live":
+            kw["delivery_table"] = delivery
+        return sym, fn(sym, NAMES.get(sym, sym), SECTORS.get(sym, ""), **kw)
 
     # Few workers: NSE and Reddit rate-limit aggressive clients.
     with ThreadPoolExecutor(max_workers=4 if mode == "live" else 8) as ex:

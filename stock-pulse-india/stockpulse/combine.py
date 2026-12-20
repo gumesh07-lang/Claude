@@ -7,7 +7,9 @@ Works in log-odds, the natural scale for adding evidence:
                      - RED_FLAG_PENALTY * number_of_red_flags
 
 With the default weight of 1, a source that is fully bullish and fully confident
-moves a 50% stock to about 60%. The weights are adjustable in the sidebar: only
+moves a 50% stock to about 54%: deliberately modest, because on real data the
+price model's own edge is only a few percentage points and these sources are
+not tested against history. The weights are adjustable in the sidebar: only
 the technical model is tested against history, so these nudges are judgment.
 """
 from __future__ import annotations
@@ -17,7 +19,7 @@ import pandas as pd
 
 from .research import SOURCES, SourceResult
 
-NUDGE = 0.4
+NUDGE = 0.15
 RED_FLAG_PENALTY = 0.35
 AGREE_THRESHOLD = 0.15  # a source "agrees" (bullish) above this score
 
@@ -36,17 +38,18 @@ def sigmoid(x: float) -> float:
     return float(1 / (1 + np.exp(-x)))
 
 
-def technical_vote(p_tech: float, base_rate: float) -> float:
-    """Express the model probability as a -1..1 score relative to the average stock."""
-    return float(np.clip((p_tech - base_rate) / 0.1, -1, 1))
+def technical_vote(p_tech: float, base_rate: float, spread: float = 0.05) -> float:
+    """The model probability as a -1..1 score: how many 'spreads' (standard
+    deviations of today's probabilities) above the average stock, halved."""
+    return float(np.clip((p_tech - base_rate) / (2 * spread), -1, 1))
 
 
 def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResult],
                 weights: dict[str, float] | None = None,
-                red_flag_penalty: float = RED_FLAG_PENALTY) -> dict:
+                red_flag_penalty: float = RED_FLAG_PENALTY, spread: float = 0.05) -> dict:
     weights = weights or DEFAULT_WEIGHTS
     x = logit(p_tech)
-    votes = {"technical": technical_vote(p_tech, base_rate)}
+    votes = {"technical": technical_vote(p_tech, base_rate, spread)}
     flags: list[str] = []
     contributions = {}
     for src, r in research.items():
@@ -77,15 +80,20 @@ def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResul
     }
 
 
-def combine_all(scores: pd.DataFrame, base_rate: float,
+def combine_all(scores: pd.DataFrame, base_rate: float | None,
                 research_by_symbol: dict[str, dict[str, SourceResult]],
                 weights: dict[str, float] | None = None,
                 red_flag_penalty: float = RED_FLAG_PENALTY) -> pd.DataFrame:
-    """scores: one row per symbol with at least p_technical. Returns it enriched and ranked."""
+    """scores: one row per symbol with at least p_technical. Returns it enriched and ranked.
+
+    base_rate None = today's average model probability (the 'average stock')."""
+    if base_rate is None:
+        base_rate = float(scores["p_technical"].mean())
+    spread = max(float(scores["p_technical"].std()), 0.005) if len(scores) > 1 else 0.05
     rows = []
     for _, r in scores.iterrows():
         res = research_by_symbol.get(r["symbol"], {})
-        c = combine_one(r["p_technical"], base_rate, res, weights, red_flag_penalty)
+        c = combine_one(r["p_technical"], base_rate, res, weights, red_flag_penalty, spread)
         row = r.to_dict() | {k: v for k, v in c.items() if k not in ("votes", "contributions")}
         row["researched"] = bool(res)
         for s in SOURCES:

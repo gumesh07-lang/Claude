@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 OHLCV = ["Open", "High", "Low", "Close", "Volume"]
 
 
-def fetch_prices(symbols: list[str], exchange: str = "NSE", years: int = 4
+def fetch_prices(symbols: list[str], exchange: str = "NSE", years: int = 10
                  ) -> tuple[dict[str, pd.DataFrame], pd.Series, list[str]]:
     """Download daily OHLCV for each symbol plus the exchange index.
 
@@ -45,7 +45,7 @@ def fetch_prices(symbols: list[str], exchange: str = "NSE", years: int = 4
     return prices, index_close, skipped
 
 
-def demo_prices(symbols: list[str] | None = None, days: int = 1000, seed: int = 42
+def demo_prices(symbols: list[str] | None = None, days: int = 1500, seed: int = 42
                 ) -> tuple[dict[str, pd.DataFrame], pd.Series, list[str]]:
     """Synthetic but realistic-looking prices with some momentum persistence,
     so the model has a weak, real signal to find (as in markets)."""
