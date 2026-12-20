@@ -87,3 +87,8 @@ def test_missing_sections_are_harmless():
     empty = screener.parse_page("<html>nothing here</html>")
     assert screener.score_fundamentals(empty).confidence == 0
     assert screener.score_debt(empty).confidence == 0
+
+
+def test_roce_skipped_for_banks():
+    assert "Return on capital employed" in screener.score_fundamentals(_page()).details
+    assert "Return on capital employed" not in screener.score_fundamentals(_page(), "Banks").details

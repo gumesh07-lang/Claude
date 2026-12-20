@@ -433,7 +433,7 @@ def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
     except Exception:  # noqa: BLE001
         page = None
     if page:
-        f, dbt = screener.score_fundamentals(page), screener.score_debt(page, sector)
+        f, dbt = screener.score_fundamentals(page, sector), screener.score_debt(page, sector)
         if f.confidence > 0:
             out["fundamentals"] = f
         if dbt.confidence > 0 or sector in {"Banks", "Financials", "Insurance"}:

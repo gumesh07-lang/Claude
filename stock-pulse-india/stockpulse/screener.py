@@ -116,12 +116,18 @@ def _change(series: pd.Series | None, periods: int = 4) -> float | None:
     return float(series.iloc[-1] - series.iloc[-1 - periods])
 
 
-def score_fundamentals(page: dict) -> SourceResult:
+FINANCIAL_SECTORS = {"Banks", "Financials", "Insurance"}
+
+
+def score_fundamentals(page: dict, sector: str = "") -> SourceResult:
     ratios, q, pl, cf, sh = (page["ratios"], page["quarters"], page["profit-loss"],
                              page["cash-flow"], page["shareholding"])
     parts, d, flags = [], {"Source": f"Screener.in ({page.get('view', 'consolidated')})"}, []
 
-    for key, label in [("ROE", "Return on equity"), ("ROCE", "Return on capital employed")]:
+    keys = [("ROE", "Return on equity")]
+    if sector not in FINANCIAL_SECTORS:  # ROCE isn't meaningful for lenders
+        keys.append(("ROCE", "Return on capital employed"))
+    for key, label in keys:
         v = ratios.get(key)
         if v is not None and not np.isnan(v):
             d[label] = f"{v:.1f}%"
@@ -175,7 +181,7 @@ def score_fundamentals(page: dict) -> SourceResult:
 
 
 def score_debt(page: dict, sector: str = "") -> SourceResult:
-    if sector in {"Banks", "Financials", "Insurance"}:
+    if sector in FINANCIAL_SECTORS:
         return SourceResult("debt", details={"Note": "Debt ratios are not meaningful for lenders"},
                             error="Not applicable for financial companies")
     bs, pl = page["balance-sheet"], page["profit-loss"]
