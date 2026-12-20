@@ -42,6 +42,23 @@ def fetch_prices(symbols: list[str], exchange: str = "NSE", years: int = 10
             df = extract(raw, t)
             if len(df) >= 260:
                 prices[t] = df
+    # Yahoo's BSE (.BO) history is missing or short for many large companies. They
+    # trade at near-identical prices on NSE, so use the NSE series for those.
+    substituted = []
+    if exchange == "BSE":
+        missing = [t for t in tickers if t not in prices]
+        alt = {yahoo_ticker(symbol_from_ticker(t), "NSE"): t for t in missing}
+        for i in range(0, len(alt), 20):
+            batch = list(alt)[i:i + 20]
+            raw = yf.download(batch, period=period, interval="1d", group_by="ticker",
+                              auto_adjust=True, progress=False, threads=True)
+            for nse_t in batch:
+                df = extract(raw, nse_t)
+                if len(df) >= 260:
+                    prices[alt[nse_t]] = df
+                    substituted.append(symbol_from_ticker(nse_t))
+    if substituted:
+        log.warning("BSE: used NSE prices for %d stocks: %s", len(substituted), ", ".join(substituted))
     # Second chance, one at a time, for any that failed.
     for t in [t for t in tickers if t not in prices]:
         for attempt in range(2):
