@@ -34,7 +34,9 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Your browser opens the dashboard. It starts in **Demo** mode (made-up data, works offline). Choose **Live** in the sidebar for real data. The first live scan takes a few minutes, mostly for the research step, and the result is then cached for 6 hours. Use **Re-run scan** to refresh.
+Your browser opens the dashboard. It starts with **Live** data. Choose **Demo** in the sidebar for made-up data that works offline. The first live scan takes a few minutes, mostly for the research step, and the result is then cached for 6 hours. Use **Re-run scan** to refresh.
+
+**On Windows** you can instead double-click `Start Stock Pulse.bat` in the `stock-pulse-india` folder. The first time, it sets everything up.
 
 Run the tests with `python -m pytest`.
 

@@ -38,7 +38,7 @@ def cached_scan(mode: str, exchange: str, top_k: int, horizon: int):
 
 # ---------------------------------------------------------------- sidebar
 st.sidebar.title("📈 Stock Pulse India")
-mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=0,
+mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=1,
                               help="Live downloads from Yahoo Finance, NSE, Google News and Reddit. "
                                    "Demo works offline so you can explore the screens.")
 mode = "live" if mode_label == "Live" else "demo"
