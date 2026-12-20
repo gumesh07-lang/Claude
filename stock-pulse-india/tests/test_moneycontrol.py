@@ -67,3 +67,14 @@ def test_fetch_posts_keeps_recent_non_spam_and_stops_at_old_posts():
 def test_forum_claims_are_not_warning_signs():
     r = research.score_forums(["This is a fraud company, SEBI probe coming"] * 5)
     assert r.red_flags == []
+
+
+def test_more_spam_and_forum_slang():
+    assert moneycontrol.is_spam("SRINIVASA HYD, Professional Trading Updates in Stock Futures and Options with Clear Entry and Exit Levels")
+    bear = ["Suzlon has a very deep down target, shorts and sell on rise strategy is applied",
+            "Monday lower circuit, book profit and exit", "HCLTech and MNM only dabba movement"]
+    bull = ["Upper circuit tomorrow, breakout confirmed, accumulate on dips",
+            "Strong results, will touch new high soon"]
+    assert research.forum_sentiment(bear) < -0.5
+    assert research.forum_sentiment(bull) > 0.5
+    assert research.forum_sentiment(["What will the target before expiry"]) == 0

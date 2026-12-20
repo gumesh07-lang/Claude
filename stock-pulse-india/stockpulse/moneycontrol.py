@@ -18,7 +18,8 @@ HEADERS = UA | {"Referer": "https://mmb.moneycontrol.com/", "Origin": "https://m
 SPAM = re.compile(
     r"telegram|whats\s*app|whtsapp|whtszap|wh?ats?app|wtsapp|\bjoin\b|\bping+\b|channel|chnnel|subscribe|"
     r"contact|call\s*me|dm\s*me|inbox|\b\d{5,}\b|free\s*(?:tips|calls)|accuracy|premium|paid\s*(?:calls|group)|"
-    r"jackpot|sure\s*shot|link\s*in\s*bio|https?://|www\.",
+    r"jackpot|sure\s*shot|link\s*in\s*bio|https?://|www\.|trading updates|entry and exit|serious trade|"
+    r"clear (?:entry|levels)|intraday calls|f&o calls|stock futures and options",
     re.I)
 
 _topics: dict[str, tuple[str, str] | None] = {}

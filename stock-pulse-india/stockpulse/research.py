@@ -230,6 +230,32 @@ def score_news(headlines: list[str]) -> SourceResult:
                         details={"Articles (7 days)": len(headlines), "headlines": headlines[:12]})
 
 
+# Forum slang: whole phrases decide the tone better than single words ("down target").
+FORUM_BULL = re.compile(
+    r"upper circuit|\buc\b|break ?out|buy on dips?|accumulat|add(?:ing)? more|going up|will (?:fly|rocket|zoom|touch)|"
+    r"rocket|multibagger|boom|bull run|strong (?:buy|results|order|growth)|good (?:results|news|numbers)|"
+    r"up ?side|re-?rating|undervalued|hold (?:tight|strong)|long (?:term )?(?:buy|position)|all.?time high|new high",
+    re.I)
+FORUM_BEAR = re.compile(
+    r"lower circuit|\blc\b|down ?target|sell on rise|\bshort(?:s|ing)?\b|book (?:profit|loss)|\bexit\b|"
+    r"\btrap|dabba|cold storage|crash|fall(?:ing|s)?\b|\bfell\b|\bdown\b|below|stop ?loss hit|overvalued|"
+    r"no (?:chance|hope|movement)|not moving|frustrat|underperform|scam|operator|dump|bear|weak|loss(?:es)?\b|avoid",
+    re.I)
+FORUM_IGNORE = {"target", "high", "highs", "low", "lows", "up", "record", "order", "orders"}
+
+
+def forum_sentiment(posts: list[str]) -> float:
+    """-1..1 tone of forum posts: phrase lists count double, ambiguous words are ignored."""
+    scores = []
+    for t in posts:
+        words = re.findall(r"[a-z]+", t.lower())
+        pos = sum(w in POSITIVE and w not in FORUM_IGNORE for w in words) + 2 * len(FORUM_BULL.findall(t))
+        neg = sum(w in NEGATIVE and w not in FORUM_IGNORE for w in words) + 2 * len(FORUM_BEAR.findall(t))
+        if pos or neg:
+            scores.append((pos - neg) / (pos + neg))
+    return float(np.mean(scores)) if scores else 0.0
+
+
 def score_forums(posts: list[str], extra: dict | None = None) -> SourceResult:
     """Sentiment of recent forum posts. Anonymous posts are noisy, so confidence
     is capped below news, and claims in them (e.g. "fraud!") are not treated as
@@ -238,7 +264,7 @@ def score_forums(posts: list[str], extra: dict | None = None) -> SourceResult:
     details["Posts used (7 days)"] = len(posts)
     if not posts:
         return SourceResult("forums", details=details, error="No recent forum posts")
-    s, _ = text_sentiment(posts)
+    s = forum_sentiment(posts)
     buzz = min(1.0, len(posts) / 10)
     details["headlines"] = [p[:200] for p in posts[:10]]
     return SourceResult("forums", score=_clip(s), confidence=0.2 + 0.4 * buzz, details=details)
