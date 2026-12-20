@@ -1,6 +1,7 @@
 """Stock Pulse India dashboard.  Run:  streamlit run app.py"""
 from __future__ import annotations
 
+from datetime import timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -11,11 +12,13 @@ import streamlit as st
 
 import os
 
-from stockpulse import alerts
+from stockpulse import alerts, snapshot
 from stockpulse.combine import DEFAULT_WEIGHTS, RED_FLAG_PENALTY, combine_all, combine_one
 from stockpulse.features import FEATURE_LABELS
 from stockpulse.pipeline import run_scan
 from stockpulse.research import SOURCE_LABELS, SOURCES
+
+IST = timezone(timedelta(hours=5, minutes=30))  # fixed offset: works on Windows without tzdata
 
 st.set_page_config(page_title="Stock Pulse India", page_icon="📈", layout="wide")
 
@@ -36,6 +39,12 @@ def cached_scan(mode: str, exchange: str, top_k: int, horizon: int):
     return res
 
 
+@st.cache_data(ttl=30 * 60, show_spinner="Loading today's scan…")
+def published_scan(exchange: str, horizon: int, top_k: int):
+    """The scan GitHub runs each weekday, if it matches these settings (None if not)."""
+    return snapshot.fetch(exchange, horizon, top_k)
+
+
 # ---------------------------------------------------------------- sidebar
 st.sidebar.title("📈 Stock Pulse India")
 mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=1,
@@ -54,11 +63,23 @@ with st.sidebar.expander("Source weights", expanded=False):
                for s in DEFAULT_WEIGHTS}
     penalty = st.slider("Penalty per warning sign", 0.0, 1.0, RED_FLAG_PENALTY, 0.05)
 
-if st.sidebar.button("🔄 Re-run scan"):
+if st.sidebar.button("🔄 Re-run scan", help="Run a fresh scan here instead of using the daily one. "
+                                             "Takes several minutes, longer on Streamlit Cloud."):
     cached_scan.clear()
+    st.session_state["fresh"] = True
 
+saved = None
+if mode == "live" and not st.session_state.get("fresh"):
+    saved = published_scan(exchange, horizon, top_k)
 try:
-    scan = cached_scan(mode, exchange, top_k, horizon)
+    if saved:
+        saved_at, scan = saved
+    else:
+        if mode == "live":
+            st.info("Running a full live scan: this takes a few minutes. The daily scan only covers "
+                    f"the default settings (look-ahead {snapshot.DEFAULT_HORIZON} days, "
+                    f"{snapshot.DEFAULT_TOP_K} stocks researched).")
+        scan = cached_scan(mode, exchange, top_k, horizon)
 except Exception as e:  # noqa: BLE001
     st.error(f"The scan failed: {e}")
     st.stop()
@@ -70,6 +91,9 @@ if mode == "demo":
     st.warning("**Demo mode:** prices, news and company figures are made up. Switch to *Live* in the sidebar for real data.")
 st.sidebar.caption(f"Data up to {scan.as_of:%d %b %Y} · {len(scan.scores)} stocks"
                    + (f" · {len(scan.skipped)} skipped" if scan.skipped else ""))
+if saved:
+    ist = saved[0].astimezone(IST)
+    st.sidebar.caption(f"From the daily scan run {ist:%d %b, %H:%M} IST.")
 st.sidebar.caption("Not investment advice. Probabilities are estimates and can be wrong.")
 
 
