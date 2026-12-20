@@ -28,7 +28,7 @@ The top stocks by model probability, plus the hottest few, get deeper research:
 | NSE delivery % | Share of traded shares actually taken into demat (real buying, not intraday trading), latest day against its 2-week average, from NSE's daily file |
 | Company filings | NSE corporate announcements in the last 30 days (orders, buybacks, results…) |
 | News | Google News India headlines from the last 7 days |
-| Forums | Posts in r/IndianStockMarket, r/IndiaInvestments, r/DalalStreetTalks, r/StockMarketIndia from the last 7 days (needs free Reddit API keys) |
+| Forums | The last 7 days of posts on the stock's Moneycontrol message board (tip-group ads filtered out), plus four Indian subreddits when Reddit keys are set. Moneycontrol's buy/sell/hold vote, technical rating and AI summary of the discussion are shown on the Deep dive screen but not scored. Claims made in anonymous posts never count as warning signs. |
 
 Each source gives a score from −1 (bearish) to +1 (bullish) and a confidence (how much data it had).
 
@@ -48,5 +48,5 @@ Stocks are **ranked** by how far they beat the average, plus a bonus for each of
 
 - Only the price & volume model is tested against history. The research weights are judgment; adjust them in the sidebar.
 - Free data has gaps. Yahoo's figures for Indian companies can be out of date; NSE and Reddit may block frequent requests (the source then shows "no data" and simply doesn't count).
-- Headline sentiment uses word lists, not a full language model, so sarcasm and nuance are missed.
+- Headline and post sentiment uses English word lists, not a full language model, so sarcasm, nuance and Hindi or Hinglish posts are missed.
 - Past patterns don't guarantee future returns. **This is a research aid, not investment advice.**

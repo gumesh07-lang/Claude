@@ -87,13 +87,25 @@ def test_delivery_from_archive_table():
     assert "unreachable" in research.fetch_delivery(None, "AAA").error
 
 
-def test_forums_without_keys_makes_no_request(monkeypatch):
+def test_forums_without_keys_makes_no_reddit_request(monkeypatch):
     monkeypatch.delenv("REDDIT_CLIENT_ID", raising=False)
     monkeypatch.delenv("REDDIT_CLIENT_SECRET", raising=False)
     import requests
+
+    from stockpulse import moneycontrol
     monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+    monkeypatch.setattr(moneycontrol, "fetch", lambda sym: None)
     r = research.fetch_forums("Vedanta Ltd", "VEDL")
-    assert r.confidence == 0 and "Reddit API keys" in r.error
+    assert r.confidence == 0 and "needs free API keys" in r.error
+    # Moneycontrol alone is enough for a score
+    monkeypatch.setattr(moneycontrol, "fetch", lambda sym: {
+        "posts": ["Strong order book, buy on dips, target raised"] * 6, "spam": 3,
+        "topic": {"Followers": 524, "Technical_Rating": "Bullish"},
+        "sentimeter": {"buy_perc": 70, "sell_per": 20, "hold_per": 10}, "summary": "Traders are upbeat."})
+    r = research.fetch_forums("Vedanta Ltd", "VEDL")
+    assert r.score > 0 and r.confidence > 0
+    assert r.details["Moneycontrol posts (7 days)"] == "6 used, 3 tip-group ads ignored"
+    assert "Reddit: needs free API keys" in r.details["Not available"]
 
 
 def test_nudges_are_modest():

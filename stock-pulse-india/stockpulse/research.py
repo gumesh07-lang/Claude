@@ -230,14 +230,18 @@ def score_news(headlines: list[str]) -> SourceResult:
                         details={"Articles (7 days)": len(headlines), "headlines": headlines[:12]})
 
 
-def score_forums(posts: list[str]) -> SourceResult:
+def score_forums(posts: list[str], extra: dict | None = None) -> SourceResult:
+    """Sentiment of recent forum posts. Anonymous posts are noisy, so confidence
+    is capped below news, and claims in them (e.g. "fraud!") are not treated as
+    warning signs: those come only from news and company filings."""
+    details = dict(extra or {})
+    details["Posts used (7 days)"] = len(posts)
     if not posts:
-        return SourceResult("forums", details={"Posts (7 days)": 0}, error="No forum posts")
-    s, flags = text_sentiment(posts)
+        return SourceResult("forums", details=details, error="No recent forum posts")
+    s, _ = text_sentiment(posts)
     buzz = min(1.0, len(posts) / 10)
-    # Forum hype is noisy: cap confidence lower than news.
-    return SourceResult("forums", score=_clip(s), confidence=0.2 + 0.4 * buzz, red_flags=flags,
-                        details={"Posts (7 days)": len(posts), "headlines": posts[:10]})
+    details["headlines"] = [p[:200] for p in posts[:10]]
+    return SourceResult("forums", score=_clip(s), confidence=0.2 + 0.4 * buzz, details=details)
 
 
 # --------------------------------------------------------------------------
@@ -383,14 +387,15 @@ def _reddit_auth() -> str | None:
 REDDIT_UA = "windows:stock-pulse-india:1.1 (personal research dashboard)"
 
 
-def fetch_forums(company: str, symbol: str) -> SourceResult:
+def reddit_posts(company: str, symbol: str) -> tuple[list[str] | None, str | None]:
+    """Posts from the last 7 days, or (None, reason) when Reddit can't be used."""
     import requests
     try:
         token = _reddit_auth()
     except Exception as e:  # noqa: BLE001
-        return SourceResult("forums", error=f"Reddit login failed: {e.__class__.__name__}")
+        return None, f"login failed ({e.__class__.__name__})"
     if not token:
-        return SourceResult("forums", error="Needs free Reddit API keys (see README)")
+        return None, "needs free API keys (see README)"
     posts, errors = [], 0
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     first_word = company.split()[0]
@@ -410,8 +415,48 @@ def fetch_forums(company: str, symbol: str) -> SourceResult:
         except Exception:  # noqa: BLE001
             errors += 1
     if errors == len(REDDIT_SUBS):
-        return SourceResult("forums", error="Reddit unreachable")
-    return score_forums(posts)
+        return None, "unreachable"
+    return posts, None
+
+
+def fetch_forums(company: str, symbol: str) -> SourceResult:
+    """Moneycontrol message board plus Reddit (when keys are set), combined."""
+    from . import moneycontrol
+
+    posts, details, problems = [], {}, []
+    mc = None
+    try:
+        mc = moneycontrol.fetch(symbol)
+        if mc is None:
+            problems.append("Moneycontrol: no forum for this stock")
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"Moneycontrol: {e.__class__.__name__}")
+    if mc:
+        posts += mc["posts"]
+        details["Moneycontrol posts (7 days)"] = f"{len(mc['posts'])} used, {mc['spam']} tip-group ads ignored"
+        topic = mc.get("topic") or {}
+        if topic.get("Followers"):
+            details["Moneycontrol followers"] = f"{int(topic['Followers']):,}"
+        if topic.get("Technical_Rating"):
+            details["Moneycontrol technical rating"] = topic["Technical_Rating"]
+        sm = mc.get("sentimeter")
+        if sm:
+            details["Moneycontrol vote (not scored: vote count unknown)"] = (
+                f"buy {sm.get('buy_perc', 0)}% · sell {sm.get('sell_per', 0)}% · hold {sm.get('hold_per', 0)}%")
+        if mc.get("summary"):
+            details["Moneycontrol AI summary of the discussion"] = mc["summary"][:600] + (
+                "…" if len(mc["summary"]) > 600 else "")
+    rp, why = reddit_posts(company, symbol)
+    if rp is not None:
+        posts += rp
+        details["Reddit posts (7 days)"] = len(rp)
+    else:
+        problems.append(f"Reddit: {why}")
+    if problems:
+        details["Not available"] = "; ".join(problems)
+    if mc is None and rp is None:
+        return SourceResult("forums", details=details, error="; ".join(problems))
+    return score_forums(posts, details)
 
 
 def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
