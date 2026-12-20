@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import numpy as np
 import pandas as pd
@@ -21,21 +22,48 @@ def fetch_prices(symbols: list[str], exchange: str = "NSE", years: int = 10
     import yfinance as yf
 
     tickers = [yahoo_ticker(s, exchange) for s in symbols]
-    raw = yf.download(tickers, period=f"{years}y", interval="1d", group_by="ticker",
-                      auto_adjust=True, progress=False, threads=True)
-    prices, skipped = {}, []
-    for t in tickers:
-        sym = symbol_from_ticker(t)
+    period = f"{years}y"
+
+    def extract(raw, t):
         try:
             df = raw[t] if isinstance(raw.columns, pd.MultiIndex) else raw
-            df = df[OHLCV].dropna(subset=["Close"])
+            return df[OHLCV].dropna(subset=["Close"])
         except KeyError:
-            df = pd.DataFrame()
-        if len(df) < 260:
+            return pd.DataFrame()
+
+    # Batches of 20 with threads: a single huge request trips Yahoo's rate limit
+    # and yfinance's own cache ("database is locked"), silently dropping stocks.
+    prices = {}
+    for i in range(0, len(tickers), 20):
+        batch = tickers[i:i + 20]
+        raw = yf.download(batch, period=period, interval="1d", group_by="ticker",
+                          auto_adjust=True, progress=False, threads=True)
+        for t in batch:
+            df = extract(raw, t)
+            if len(df) >= 260:
+                prices[t] = df
+    # Second chance, one at a time, for any that failed.
+    for t in [t for t in tickers if t not in prices]:
+        for attempt in range(2):
+            try:
+                df = extract(yf.download(t, period=period, interval="1d", auto_adjust=True,
+                                         progress=False, threads=False, multi_level_index=False), t)
+            except Exception:  # noqa: BLE001
+                df = pd.DataFrame()
+            if len(df) >= 260:
+                prices[t] = df
+                break
+            time.sleep(1 + attempt)
+    out, skipped = {}, []
+    for t in tickers:
+        sym = symbol_from_ticker(t)
+        if t not in prices:
             skipped.append(sym)
             continue
+        df = prices[t]
         df.index = pd.to_datetime(df.index).tz_localize(None)
-        prices[sym] = df
+        out[sym] = df
+    prices = out
     idx = yf.download(INDEX_TICKERS[exchange], period=f"{years}y", interval="1d",
                       auto_adjust=True, progress=False)
     if isinstance(idx.columns, pd.MultiIndex):
