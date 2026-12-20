@@ -9,7 +9,7 @@ It estimates, for each of about 110 liquid Indian stocks, the probability that t
 - **Debt & equity:** debt-to-equity and interest coverage
 - **Analyst price targets**
 - **NSE delivery %** and **company filings**
-- **News** (Google News India) and **forums** (four Indian stock-market subreddits)
+- **News** (Google News India) and **forums** (Moneycontrol message boards, plus four Indian stock-market subreddits)
 
 Warning signs (fraud, investigations, pledged shares, high debt) pull the probability down. Stocks are ranked by how far they beat the average and how many of the 8 sources agree.
 
@@ -42,7 +42,7 @@ Run the tests with `python -m pytest`.
 
 ## Reddit (optional, free)
 
-The forums source reads four Indian stock-market subreddits. Reddit only answers programs that log in with an API key:
+The forums source always reads Moneycontrol's message boards, and adds four Indian stock-market subreddits if you set up Reddit. Reddit only answers programs that log in with an API key:
 
 1. Signed in to Reddit, open https://www.reddit.com/prefs/apps and click **create another app**.
 2. Choose **script**, give it any name (for example *stock-pulse*), and put `http://localhost:8080` as the redirect URL. Click **create app**.
@@ -52,7 +52,7 @@ The forums source reads four Indian stock-market subreddits. Reddit only answers
    REDDIT_CLIENT_SECRET = "the secret"
    ```
 
-Without keys, the forums source shows "no data" and simply doesn't count.
+Without keys, the forums source uses Moneycontrol alone.
 
 ## Email alerts
 
@@ -98,6 +98,7 @@ stockpulse/features.py  price & volume signals
 stockpulse/model.py     the model, the time-split test and calibration
 stockpulse/research.py  Yahoo figures, analysts, NSE, news, Reddit
 stockpulse/screener.py  company figures, debt and shareholding from Screener.in
+stockpulse/moneycontrol.py  Moneycontrol message-board posts, votes and summary
 stockpulse/combine.py   combining the evidence into one probability
 stockpulse/pipeline.py  runs the whole scan
 stockpulse/alerts.py    choosing alert picks, building and sending the email
