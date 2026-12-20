@@ -76,3 +76,36 @@ def test_demo_scan_end_to_end():
     top = table[table["researched"]]
     assert top["conviction"].is_monotonic_decreasing
     assert top["agree_count"].le(8).all()
+
+
+def test_delivery_from_archive_table():
+    table = pd.DataFrame({"latest": [70.0, np.nan], "average": [40.0, 50.0]}, index=["AAA", "BBB"])
+    good = research.fetch_delivery(table, "AAA")
+    assert good.score > 0 and good.confidence > 0
+    assert research.fetch_delivery(table, "BBB").confidence == 0
+    assert research.fetch_delivery(table, "ZZZ").confidence == 0
+    assert "unreachable" in research.fetch_delivery(None, "AAA").error
+
+
+def test_forums_without_keys_makes_no_request(monkeypatch):
+    monkeypatch.delenv("REDDIT_CLIENT_ID", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_SECRET", raising=False)
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+    r = research.fetch_forums("Vedanta Ltd", "VEDL")
+    assert r.confidence == 0 and "Reddit API keys" in r.error
+
+
+def test_nudges_are_modest():
+    all_bull = {s: SourceResult(s, 1.0, 1.0) for s in ("fundamentals", "analysts", "news", "filings")}
+    out = combine_one(0.55, 0.55, all_bull)
+    assert 0.55 < out["p_final"] < 0.68  # four fully bullish sources can't create a sure thing
+
+
+def test_walk_forward_report_has_years():
+    scan = run_scan("demo", top_k=10)
+    y = scan.report.yearly
+    assert len(y) >= 2 and y["Year"].is_monotonic_increasing
+    assert scan.avg_prob == pytest.approx(scan.scores["p_technical"].mean())
+    table = combine_all(scan.scores, None, scan.research)
+    assert abs(table["edge"].mean()) < 0.1

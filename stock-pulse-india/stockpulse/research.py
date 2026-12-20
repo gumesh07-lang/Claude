@@ -280,13 +280,56 @@ class NSESession:
         return r.json()
 
 
-def fetch_delivery(nse: NSESession, symbol: str) -> SourceResult:
-    try:
-        j = nse.get("quote-equity", symbol=symbol, section="trade_info")
-        pct = (j.get("securityWiseDP") or {}).get("deliveryToTradedQuantity")
-        return score_delivery(float(pct) if pct is not None else None)
-    except Exception as e:  # noqa: BLE001
-        return SourceResult("delivery", error=f"NSE: {e.__class__.__name__}")
+def fetch_delivery_table(days: int = 10, lookback: int = 25):
+    """NSE's daily security-wise delivery file: one download covers every stock.
+
+    Returns a DataFrame indexed by symbol with columns latest (latest day's
+    delivery %) and average (mean over the earlier days), or None if NSE's
+    archive can't be reached. The per-stock quote API is blocked for scripts;
+    this archive is not.
+    """
+    import io
+
+    import pandas as pd
+    import requests
+
+    frames, d = [], datetime.now()
+    for _ in range(lookback):
+        if len(frames) >= days:
+            break
+        d -= timedelta(days=1)
+        if d.weekday() >= 5:
+            continue
+        url = f"https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
+        try:
+            r = requests.get(url, headers=UA, timeout=15)
+            if r.status_code != 200 or len(r.content) < 1000:
+                continue  # market holiday or not published yet
+            df = pd.read_csv(io.BytesIO(r.content))
+            df.columns = [c.strip() for c in df.columns]
+            df = df[df["SERIES"].astype(str).str.strip() == "EQ"]
+            df["DELIV_PER"] = pd.to_numeric(df["DELIV_PER"], errors="coerce")
+            frames.append(df.assign(day=d.date())[["SYMBOL", "day", "DELIV_PER"]])
+        except Exception:  # noqa: BLE001
+            continue
+    if not frames:
+        return None
+    allx = pd.concat(frames)
+    allx["SYMBOL"] = allx["SYMBOL"].astype(str).str.strip()
+    latest_day = allx["day"].max()
+    latest = allx[allx["day"] == latest_day].set_index("SYMBOL")["DELIV_PER"]
+    average = allx[allx["day"] < latest_day].groupby("SYMBOL")["DELIV_PER"].mean()
+    return pd.DataFrame({"latest": latest, "average": average})
+
+
+def fetch_delivery(table, symbol: str) -> SourceResult:
+    if table is None:
+        return SourceResult("delivery", error="NSE delivery archive unreachable")
+    if symbol not in table.index or np.isnan(table.loc[symbol, "latest"]):
+        return SourceResult("delivery", error="Not in NSE delivery data")
+    row = table.loc[symbol]
+    avg = None if np.isnan(row["average"]) else float(row["average"])
+    return score_delivery(float(row["latest"]), avg)
 
 
 def fetch_filings(nse: NSESession, symbol: str, days: int = 30) -> SourceResult:
@@ -314,17 +357,50 @@ def fetch_news(company: str, symbol: str) -> SourceResult:
         return SourceResult("news", error=f"Google News: {e.__class__.__name__}")
 
 
+_reddit_token: dict = {}
+
+
+def _reddit_auth() -> str | None:
+    """App-only OAuth token from Reddit's free API (needs REDDIT_CLIENT_ID and
+    REDDIT_CLIENT_SECRET). Reddit refuses scripts that don't log in."""
+    import os
+
+    import requests
+    cid, secret = os.environ.get("REDDIT_CLIENT_ID"), os.environ.get("REDDIT_CLIENT_SECRET")
+    if not cid or not secret:
+        return None
+    if _reddit_token.get("expires", 0) > time.time() + 60:
+        return _reddit_token["value"]
+    r = requests.post("https://www.reddit.com/api/v1/access_token",
+                      auth=(cid, secret), data={"grant_type": "client_credentials"},
+                      headers={"User-Agent": REDDIT_UA}, timeout=15)
+    r.raise_for_status()
+    j = r.json()
+    _reddit_token.update(value=j["access_token"], expires=time.time() + j.get("expires_in", 3600))
+    return _reddit_token["value"]
+
+
+REDDIT_UA = "windows:stock-pulse-india:1.1 (personal research dashboard)"
+
+
 def fetch_forums(company: str, symbol: str) -> SourceResult:
     import requests
+    try:
+        token = _reddit_auth()
+    except Exception as e:  # noqa: BLE001
+        return SourceResult("forums", error=f"Reddit login failed: {e.__class__.__name__}")
+    if not token:
+        return SourceResult("forums", error="Needs free Reddit API keys (see README)")
     posts, errors = [], 0
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     first_word = company.split()[0]
     for sub in REDDIT_SUBS:
         try:
-            r = requests.get(f"https://www.reddit.com/r/{sub}/search.json",
+            r = requests.get(f"https://oauth.reddit.com/r/{sub}/search",
                              params={"q": f"{symbol} OR \"{first_word}\"", "restrict_sr": 1,
-                                     "sort": "new", "t": "week", "limit": 25},
-                             headers={"User-Agent": "stock-pulse-india/1.0"}, timeout=10)
+                                     "sort": "new", "t": "week", "limit": 25, "raw_json": 1},
+                             headers={"User-Agent": REDDIT_UA, "Authorization": f"bearer {token}"},
+                             timeout=10)
             r.raise_for_status()
             for c in r.json()["data"]["children"]:
                 p = c["data"]
@@ -334,12 +410,14 @@ def fetch_forums(company: str, symbol: str) -> SourceResult:
         except Exception:  # noqa: BLE001
             errors += 1
     if errors == len(REDDIT_SUBS):
-        return SourceResult("forums", error="Reddit blocked or unreachable")
+        return SourceResult("forums", error="Reddit unreachable")
     return score_forums(posts)
 
 
 def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
-                  nse: NSESession | None = None) -> dict[str, SourceResult]:
+                  nse: NSESession | None = None, delivery_table=None) -> dict[str, SourceResult]:
+    from . import screener
+
     out: dict[str, SourceResult] = {}
     try:
         info, cover = _yahoo(symbol, exchange)
@@ -349,8 +427,19 @@ def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
     except Exception as e:  # noqa: BLE001
         for s in ("fundamentals", "debt", "analysts"):
             out[s] = SourceResult(s, error=f"Yahoo: {e.__class__.__name__}")
+    # Screener.in is fuller and more current for Indian companies: prefer it where it works.
+    try:
+        page = screener.fetch(symbol)
+    except Exception:  # noqa: BLE001
+        page = None
+    if page:
+        f, dbt = screener.score_fundamentals(page, sector), screener.score_debt(page, sector)
+        if f.confidence > 0:
+            out["fundamentals"] = f
+        if dbt.confidence > 0 or sector in {"Banks", "Financials", "Insurance"}:
+            out["debt"] = dbt
     nse = nse or NSESession()
-    out["delivery"] = fetch_delivery(nse, symbol)
+    out["delivery"] = fetch_delivery(delivery_table, symbol)
     out["filings"] = fetch_filings(nse, symbol)
     out["news"] = fetch_news(company, symbol)
     out["forums"] = fetch_forums(company, symbol)

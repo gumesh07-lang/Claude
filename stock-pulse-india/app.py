@@ -19,6 +19,14 @@ from stockpulse.research import SOURCE_LABELS, SOURCES
 
 st.set_page_config(page_title="Stock Pulse India", page_icon="📈", layout="wide")
 
+# Make settings in .streamlit/secrets.toml (Reddit keys, email) visible to the scan code.
+try:
+    for _k, _v in st.secrets.items():
+        if isinstance(_v, (str, int, float)):
+            os.environ.setdefault(_k, str(_v))
+except Exception:  # noqa: BLE001 - no secrets file
+    pass
+
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def cached_scan(mode: str, exchange: str, top_k: int, horizon: int):
@@ -30,7 +38,7 @@ def cached_scan(mode: str, exchange: str, top_k: int, horizon: int):
 
 # ---------------------------------------------------------------- sidebar
 st.sidebar.title("📈 Stock Pulse India")
-mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=0,
+mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=1,
                               help="Live downloads from Yahoo Finance, NSE, Google News and Reddit. "
                                    "Demo works offline so you can explore the screens.")
 mode = "live" if mode_label == "Live" else "demo"
@@ -55,7 +63,7 @@ except Exception as e:  # noqa: BLE001
     st.error(f"The scan failed: {e}")
     st.stop()
 
-base = scan.report.base_rate
+base = scan.avg_prob  # today's average stock, same scale as the probabilities
 table = combine_all(scan.scores, base, scan.research, weights, penalty)
 
 if mode == "demo":
@@ -133,7 +141,7 @@ elif page == "Deep dive":
     sym = st.selectbox("Stock", options, format_func=lambda s: f"{s} · {table.set_index('symbol').loc[s, 'company']}")
     row = table.set_index("symbol").loc[sym]
     research = scan.research.get(sym, {})
-    combo = combine_one(row["p_technical"], base, research, weights, penalty)
+    combo = combine_one(row["p_technical"], base, research, weights, penalty, scan.prob_spread)
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Final probability", pct(combo["p_final"]), f"{combo['edge']:+.1%} vs average")
@@ -207,9 +215,14 @@ elif page == "Deep dive":
 elif page == "Backtest":
     rep = scan.report
     st.title("How accurate has the model been?")
-    st.caption(f"Trained on {rep.train_start:%b %Y} to {rep.train_end:%b %Y}, then tested on "
-               f"{rep.test_start:%b %Y} to {rep.test_end:%b %Y}, a period it never saw. "
+    n_years = len(rep.yearly)
+    st.caption(f"Tested year by year from {rep.test_start:%b %Y} to {rep.test_end:%b %Y}: each year the model "
+               "was trained only on data from before that year, so every test is on a period it never saw. "
                "Only the price & volume model can be tested this way; the research nudges are judgment.")
+    if n_years:
+        wins = int(rep.yearly["Top picks beat all"].sum())
+        st.info(f"**Verdict:** the model's top picks beat the average stock in **{wins} of {n_years}** test years. "
+                "A small, real edge is the best anyone gets from price data; expect losing years.")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Ranking skill (AUC)", f"{rep.auc:.3f}", help="0.5 = coin flip, 1.0 = perfect. 0.52-0.56 is typical for real stock signals.")
     c2.metric("Rose, all stocks", pct(rep.base_rate))
@@ -225,10 +238,24 @@ elif page == "Backtest":
                                 title=f"Buy the top 10 every {horizon} days (before costs and taxes)"),
                         width="stretch")
 
+    if n_years:
+        st.subheader("Year by year")
+        st.dataframe(rep.yearly, hide_index=True, width="stretch", column_config={
+            "Ranking skill (AUC)": st.column_config.NumberColumn(format="%.3f"),
+            "Top picks avg return": st.column_config.NumberColumn(format="percent"),
+            "All stocks avg return": st.column_config.NumberColumn(format="percent"),
+            "Top picks rose": st.column_config.NumberColumn(format="percent"),
+            "All stocks rose": st.column_config.NumberColumn(format="percent"),
+            "Top picks beat all": st.column_config.CheckboxColumn(),
+        })
+        st.caption(f"Returns are averages per {horizon}-day holding period, top 10 picks against all stocks.")
+
     l, r = st.columns(2)
     cal = rep.calibration
     cf = go.Figure()
-    cf.add_scatter(x=[0.3, 0.7], y=[0.3, 0.7], mode="lines", line_dash="dot", name="Perfect")
+    lo_hi = [float(min(cal["predicted"].min(), cal["actual"].min())) - .02,
+             float(max(cal["predicted"].max(), cal["actual"].max())) + .02]
+    cf.add_scatter(x=lo_hi, y=lo_hi, mode="lines", line_dash="dot", name="Perfect")
     cf.add_scatter(x=cal["predicted"], y=cal["actual"], mode="markers+lines", name="Model",
                    marker_size=np.sqrt(cal["count"]).clip(6, 30), text=cal["count"],
                    hovertemplate="predicted %{x:.0%}, actual %{y:.0%} (%{text} cases)<extra></extra>")
