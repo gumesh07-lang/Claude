@@ -51,7 +51,6 @@ jobs:
         env:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
-        env:
           STOCKPULSE_DEALS_FILE: ${{ runner.temp }}/track/deals.csv
         run: python -W ignore publish_scan.py --out "$RUNNER_TEMP/scan-out" --track "$RUNNER_TEMP/track/picks.csv"
 
