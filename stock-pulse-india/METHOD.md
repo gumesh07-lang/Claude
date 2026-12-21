@@ -38,15 +38,29 @@ Starting from the model's probability, each source nudges it up or down:
 
 `log-odds(final) = log-odds(model) + Σ weight × score × confidence × 0.15 − penalty × warning signs`
 
-The nudges are kept small on purpose: these sources are not tested against history, so together they can move a probability by a few points, not turn an average stock into a sure thing.
+The nudges are kept small on purpose: together they can move a probability by a few points, not turn an average stock into a sure thing. Fundamentals, debt and delivery have now been tested against history (below); news, forums, filings and analysts can't be, because there's no free archive of what they said in past years.
 
 **Warning signs** (fraud, investigations, pledged shares, promoters selling 3+ points of their stake in a year, two loss-making quarters, high debt, weak interest coverage, auditor exits, defaults, short-seller reports) each pull the probability down.
 
 Stocks are **ranked** by how far they beat the average, plus a bonus for each of the 8 sources that agrees (is bullish), minus warning signs.
 
+### Do fundamentals help? (tested December 2026)
+
+`check_fundamentals.py` replays 2019–2026 on the NSE list (108 stocks), using Screener.in's history: weekly P/E, price-to-book, EV/EBITDA and delivery %, trailing-12-month EPS, sales and EBITDA, quarterly margins, and annual debt, interest and ROCE. Each figure is used only from the date it was public (quarterly results 45–60 days after the quarter, annual figures 75 days after the year end). Each year's model is trained only on earlier years. Picks: top 10 every 20 trading days, held 20 days.
+
+| Method | Top 10, avg per 20 days | All stocks | Edge | Years beating all |
+|---|---|---|---|---|
+| A. Price/volume model alone | 2.29% | 1.94% | +0.35% | 4 of 8 |
+| B. A + the dashboard's fundamentals, debt and delivery nudges | 1.93% | 1.94% | −0.01% | 2 of 8 |
+| B2. B, ranked by conviction as the dashboard does | 1.91% | 1.94% | −0.03% | 4 of 8 |
+| C. Model retrained with the Screener figures as inputs | 1.82% | 1.94% | −0.13% | 3 of 8 |
+| D. Fundamentals, debt and delivery alone | 1.58% | 1.94% | −0.36% | 3 of 8 |
+
+**Verdict:** for 20-day moves, none of the Screener figures predicted returns reliably. Every figure's average rank correlation with the next 20 days' return was between −0.03 and +0.02, and none was statistically significant. Adding them didn't improve the picks and probably diluted the price model's small edge. The best hints were rising delivery %, improving operating margins and EPS growth (slightly positive). Low debt and high interest coverage were slightly *negative*: leveraged companies did better in this period. Fundamentals usually matter over longer holding periods than 20 days, and this test doesn't cover that. Promoter and institutional holdings are left out because Screener only has three years of them. Screener's history includes later restatements, and the list is today's large companies, so all methods are flattered a little.
+
 ### Honest limits
 
-- Only the price & volume model is tested against history. The research weights are judgment; adjust them in the sidebar.
+- The price & volume model and the fundamentals, debt and delivery nudges are tested against history (above); the other research weights are judgment. Adjust any of them in the sidebar.
 - Free data has gaps. Yahoo's figures for Indian companies can be out of date; NSE and Reddit may block frequent requests (the source then shows "no data" and simply doesn't count).
 - Headline and post sentiment uses English word lists, not a full language model, so sarcasm, nuance and Hindi or Hinglish posts are missed.
 - Past patterns don't guarantee future returns. **This is a research aid, not investment advice.**
