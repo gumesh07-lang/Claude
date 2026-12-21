@@ -34,11 +34,24 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
 
+      # The pick log lives on its own branch and only ever gets new commits (never
+      # force-pushed), so its history shows picks were recorded before the results.
+      - name: Get the pick log
+        working-directory: .
+        run: |
+          if git ls-remote --exit-code --heads origin pick-log > /dev/null; then
+            git fetch -q origin pick-log:pick-log
+            git worktree add -q "$RUNNER_TEMP/track" pick-log
+          else
+            mkdir -p "$RUNNER_TEMP/track"
+            git -C "$RUNNER_TEMP/track" init -q -b pick-log
+          fi
+
       - name: Scan NSE and BSE
         env:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
-        run: python -W ignore publish_scan.py --out "$RUNNER_TEMP/scan-out"
+        run: python -W ignore publish_scan.py --out "$RUNNER_TEMP/scan-out" --track "$RUNNER_TEMP/track/picks.csv"
 
       - name: Publish to the scan-data branch
         working-directory: ${{ runner.temp }}/scan-out
@@ -51,3 +64,15 @@ jobs:
           git commit -q -m "Daily scan $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" scan-data
           ls -la
+
+      - name: Save the pick log
+        working-directory: ${{ runner.temp }}/track
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf '# Stock Pulse India pick log\n\nEach daily scan adds its picks to picks.csv and fills in the real returns of\nearlier picks; summary.csv is the track record so far. Written by the\n"Stock Pulse daily scan" workflow. Do not edit.\n' > README.md
+          git add picks.csv summary.csv README.md
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -q -m "Pick log $(date -u +%Y-%m-%d)"
+          git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:pick-log
+          git log --oneline -3
