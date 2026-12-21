@@ -12,7 +12,7 @@ import streamlit as st
 
 import os
 
-from stockpulse import alerts, forecast, snapshot
+from stockpulse import alerts, forecast, snapshot, tracker
 from stockpulse.combine import DEFAULT_WEIGHTS, RED_FLAG_PENALTY, combine_all, combine_one
 from stockpulse.features import FEATURE_LABELS
 from stockpulse.pipeline import run_scan
@@ -45,6 +45,11 @@ def published_scan(exchange: str, horizon: int, top_k: int):
     return snapshot.fetch(exchange, horizon, top_k)
 
 
+@st.cache_data(ttl=30 * 60, show_spinner="Loading the track record…")
+def pick_log():
+    return tracker.load(tracker.url())
+
+
 # ---------------------------------------------------------------- sidebar
 st.sidebar.title("📈 Stock Pulse India")
 mode_label = st.sidebar.radio("Data", ["Demo (made-up data)", "Live"], index=1,
@@ -55,7 +60,7 @@ exchange = st.sidebar.radio("Exchange", ["NSE", "BSE"], horizontal=True)
 horizon = st.sidebar.select_slider("Look-ahead (trading days)", [5, 10, 20, 40, 60], value=20,
                                    help="'Likely to rise' means higher than today after this many trading days.")
 top_k = st.sidebar.slider("Stocks to research in depth", 10, 60, 30, step=5)
-page = st.sidebar.radio("Screen", ["Top picks", "Deep dive", "Backtest", "Email alerts", "Method"])
+page = st.sidebar.radio("Screen", ["Top picks", "Deep dive", "Backtest", "Track record", "Email alerts", "Method"])
 
 with st.sidebar.expander("Source weights", expanded=False):
     st.caption("How strongly each source nudges the probability. 0 = ignore (a source at 0 is "
@@ -406,6 +411,65 @@ elif page == "Email alerts":
     st.subheader("Preview")
     st.markdown(f"**Subject:** {subject}")
     st.html(body)
+
+elif page == "Track record":
+    st.title("Track record: real results of past picks")
+    st.caption("Every evening the daily scan saves its picks and forecasts for every stock it scanned. "
+               "Once enough trading days have passed, each is graded against real prices: bought at the "
+               "**next morning's open**, sold at the close 5, 20, 30 or 60 trading days later. Before costs "
+               "and taxes. Unlike the Backtest, these are picks made before anyone knew the outcome. The log "
+               "is on the `pick-log` branch on GitHub, where nothing is rewritten.")
+    log = pick_log()
+    if log is None or log.empty:
+        st.info("No picks logged yet. The first are saved by the next daily scan (weekdays around 6:15 pm IST).")
+    else:
+        mine = log[log["exchange"] == exchange]
+        days = sorted(mine["as_of"].unique())
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Scan days logged", len(days))
+        c2.metric("First logged", days[0] if days else "–")
+        c3.metric("Latest", days[-1] if days else "–")
+        summ = tracker.summary(mine)
+        graded = summ[summ["Days graded"] > 0] if not summ.empty else summ
+        if graded.empty:
+            msg = "No picks are old enough to grade yet."
+            if days:
+                first = pd.Timestamp(days[0]) + pd.offsets.BDay(6)
+                msg += (f" The first 5-day results arrive about {first:%d %b %Y}; "
+                        "20-day results about four weeks after the first scan.")
+            st.info(msg)
+        else:
+            st.subheader(f"{exchange}: top 10 against all scanned stocks")
+            st.dataframe(graded.drop(columns=["Exchange"]), hide_index=True, width="stretch", column_config={
+                **{c: st.column_config.NumberColumn(format="percent") for c in
+                   ["Top 10 avg return", "All stocks avg return", "Edge", "Days top 10 beat all", "Top 10 rose",
+                    "Chance up shown (top 10)", "Forecast (top 10)"]},
+                "Forecast rank correlation": st.column_config.NumberColumn(format="%.3f"),
+            })
+            st.caption("**Edge** = top 10 minus all stocks, averaged over scan days. Compare **Top 10 rose** with "
+                       "**Chance up shown**, and **Forecast** with **Top 10 avg return**, to see whether the "
+                       "numbers on Top picks held up. A few weeks of results is mostly luck; judge after several months.")
+            h = st.selectbox("Holding period for the chart", [hh for hh in forecast.HORIZONS
+                             if (graded["Period"] == forecast.label(hh)).any()], format_func=forecast.label)
+            d = tracker.daily(mine, h)
+            if not d.empty:
+                d["Edge"] = d["Top 10"] - d["All stocks"]
+                fig = px.bar(d, x="as_of", y="Edge", color=d["Edge"] > 0,
+                             color_discrete_map={True: "#2ca02c", False: "#d62728"},
+                             labels={"as_of": "Scan date", "Edge": f"Top 10 minus all stocks, {h} days"})
+                fig.update_layout(showlegend=False, yaxis_tickformat=".1%", height=360)
+                st.plotly_chart(fig, width="stretch")
+        st.subheader(f"Latest picks ({days[-1] if days else '–'})")
+        latest = mine[(mine["as_of"] == days[-1]) & mine["top10"].astype(bool)].sort_values("rank") if days else mine.head(0)
+        show = pd.DataFrame({"Rank": latest["rank"].astype("Int64"), "Symbol": latest["symbol"],
+                             "Final probability": latest["p_final"],
+                             **{f"{forecast.label(hh)} so far": latest[f"ret_{hh}"] for hh in forecast.HORIZONS}})
+        st.dataframe(show, hide_index=True, width="stretch", column_config={
+            "Final probability": st.column_config.NumberColumn(format="percent"),
+            **{f"{forecast.label(hh)} so far": st.column_config.NumberColumn(format="percent")
+               for hh in forecast.HORIZONS}})
+        st.download_button("⬇️ Download the full pick log", log.to_csv(index=False).encode(),
+                           "stock-pulse-pick-log.csv", "text/csv")
 
 else:
     st.title("Method")

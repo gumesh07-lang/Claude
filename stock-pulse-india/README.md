@@ -58,6 +58,10 @@ Without keys, the forums source uses Moneycontrol alone.
 
 A full live scan is heavy: about 10 years of prices, a dozen model fits and research on 30+ stocks. The free Streamlit Cloud servers slow an app down when it does that, so GitHub does it instead. The workflow `.github/workflows/stock-pulse-scan.yml` runs both NSE and BSE at 18:13 IST every weekday and saves the results to the `scan-data` branch. The dashboard loads that saved scan in seconds when its settings match the defaults: a 20-day look-ahead and 30 stocks researched. With any other settings, or when you press **Re-run scan**, it runs a full scan itself. To refresh by hand, open *Actions → Stock Pulse daily scan → Run workflow*. If you set up Reddit, add the same two keys as repository secrets (`REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`) so the daily scan uses them too.
 
+## Track record (real results)
+
+Each daily scan also saves its picks and forecasts for every stock to `picks.csv` on the `pick-log` branch. Later scans grade them against real prices: bought at the next morning's open, sold at the close 5, 20, 30 and 60 trading days later. The branch only ever gets new commits, so its history shows each pick was recorded before its result. The **Track record** screen shows the results. Give it a few months before drawing conclusions.
+
 ## Email alerts
 
 An alert lists the researched stocks that pass your criteria. By default those are:
@@ -108,6 +112,7 @@ stockpulse/moneycontrol.py  Moneycontrol message-board posts, votes and summary
 stockpulse/combine.py   combining the evidence into one probability
 stockpulse/forecast.py  expected return and chance up over 5, 20, 30 and 60 days
 check_forecast.py       tests those forecasts on real prices (see METHOD.md)
+stockpulse/tracker.py   live track record: logs each day's picks, grades them later
 stockpulse/pipeline.py  runs the whole scan
 stockpulse/alerts.py    choosing alert picks, building and sending the email
 send_alerts.py          scan + email from the command line (for scheduling)
