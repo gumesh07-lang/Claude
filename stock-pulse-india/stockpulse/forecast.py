@@ -41,15 +41,43 @@ def _regressor() -> HistGradientBoostingRegressor:
 
 
 class ReturnModel:
+    """Gradient boosting for the expected return, then scaled to be realistic.
+
+    Raw forecasts are too extreme: the best and worst stocks rarely move as far
+    as forecast. So, as with the probabilities, the model is first trained on
+    the earlier 80% of its dates and checked on the latest 20%: the slope of
+    actual on forecast there (kept between 0 and 1) shrinks every forecast
+    towards the average. The average forecast is then set to the long-run
+    average return, so a bull or bear phase in the checking slice doesn't
+    tilt everything."""
+
+    def __init__(self, horizon: int, cal_fraction: float = 0.2):
+        self.horizon, self.cal_fraction = horizon, cal_fraction
+
     def fit(self, df: pd.DataFrame, cols: list[str], target: str) -> "ReturnModel":
         self.cols = cols
         y = df[target]
         self.lo, self.hi = float(y.quantile(0.01)), float(y.quantile(0.99))
-        self.reg = _regressor().fit(df[cols], y.clip(self.lo, self.hi))
+        yc = y.clip(self.lo, self.hi)
+        dates = np.sort(df["date"].unique())
+        cut = int(len(dates) * (1 - self.cal_fraction))
+        fit_rows = df["date"].isin(dates[: max(cut - self.horizon, 1)])
+        cal_rows = df["date"].isin(dates[cut:])
+        self.slope = 1.0
+        if fit_rows.sum() > 1000 and cal_rows.sum() > 1000:
+            reg = _regressor().fit(df.loc[fit_rows, cols], yc[fit_rows])
+            f, a = reg.predict(df.loc[cal_rows, cols]), yc[cal_rows].to_numpy()
+            var = float(np.var(f))
+            if var > 0:
+                self.slope = float(np.clip(np.cov(f, a)[0, 1] / var, 0.0, 1.0))
+        self.reg = _regressor().fit(df[cols], yc)
+        raw = self.reg.predict(df[cols])
+        self.intercept = float(yc.mean() - self.slope * raw.mean())
         return self
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
-        return np.clip(self.reg.predict(df[self.cols]), self.lo, self.hi)
+        raw = self.reg.predict(df[self.cols])
+        return np.clip(self.intercept + self.slope * raw, self.lo, self.hi)
 
 
 @dataclass
@@ -131,7 +159,7 @@ def run(panel: pd.DataFrame, horizons=HORIZONS, known_prob: dict[int, pd.Series]
             if len(te) < 200 or tr["target"].nunique() < 2:
                 continue
             clf = model.CalibratedModel(h).fit(tr, cols)
-            reg = ReturnModel().fit(tr, cols, y)
+            reg = ReturnModel(h).fit(tr, cols, y)
             folds.append(te.assign(p_up=clf.predict_proba(te), exp_ret=reg.predict(te)).rename(
                 columns={"target": up}))
         if folds:
@@ -140,7 +168,7 @@ def run(panel: pd.DataFrame, horizons=HORIZONS, known_prob: dict[int, pd.Series]
             rows.append(row)
             cals[h] = cal
         full = model._subsample(lab, MAX_ROWS)
-        reg = ReturnModel().fit(full, cols, y)
+        reg = ReturnModel(h).fit(full, cols, y)
         now = panel[panel["date"] == latest]
         today[f"exp_ret_{h}"] = reg.predict(now)
         if h in known_prob:
