@@ -8,7 +8,7 @@ on:
       check:
         description: "Which test to run"
         type: choice
-        options: [check_extremes, check_forecast, check_fundamentals]
+        options: [check_extremes, check_forecast, check_fundamentals, check_deals]
         default: check_extremes
       args:
         description: "Extra options, e.g. --horizon 60"
