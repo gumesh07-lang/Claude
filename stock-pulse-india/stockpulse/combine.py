@@ -58,8 +58,11 @@ def technical_vote(p_tech: float, base_rate: float, spread: float = 0.05) -> flo
 
 def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResult],
                 weights: dict[str, float] | None = None,
-                red_flag_penalty: float = RED_FLAG_PENALTY, spread: float = 0.05) -> dict:
+                red_flag_penalty: float = RED_FLAG_PENALTY, spread: float = 0.05,
+                cautions: list[str] | None = None) -> dict:
+    """cautions: notes about the price itself (extreme situations); shown, never penalised."""
     weights = weights or DEFAULT_WEIGHTS
+    notes = list(cautions or [])
     x = logit(p_tech)
     votes = {"technical": technical_vote(p_tech, base_rate, spread)}
     flags: list[str] = []
@@ -72,6 +75,7 @@ def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResul
         if r.confidence > 0:
             votes[src] = r.score
         flags.extend(r.red_flags)
+        notes.extend(getattr(r, "cautions", []) or [])   # older snapshots lack the field
     flags = sorted(set(flags))
     x -= red_flag_penalty * len(flags)
     p_final = sigmoid(x)
@@ -88,6 +92,7 @@ def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResul
         "votes": votes,
         "contributions": contributions,
         "red_flags": flags,
+        "cautions": list(dict.fromkeys(notes)),
         "quality": quality_score(research),
         # Ranking: beat the average by a lot, with many independent sources agreeing.
         "conviction": 100 * edge + 1.5 * len(agree) - 3 * len(flags),
@@ -107,7 +112,9 @@ def combine_all(scores: pd.DataFrame, base_rate: float | None,
     rows = []
     for _, r in scores.iterrows():
         res = research_by_symbol.get(r["symbol"], {})
-        c = combine_one(r["p_technical"], base_rate, res, weights, red_flag_penalty, spread)
+        tech = r.get("cautions")
+        c = combine_one(r["p_technical"], base_rate, res, weights, red_flag_penalty, spread,
+                        tech if isinstance(tech, list) else None)
         row = r.to_dict() | {k: v for k, v in c.items() if k not in ("votes", "contributions")}
         row["researched"] = bool(res)
         for s in SOURCES:

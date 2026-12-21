@@ -162,6 +162,8 @@ if page == "Top picks":
         "vs average": res["edge"], "Sources agreeing": res["agree_count"].astype(str) + " / "
         + res["sources_available"].astype(str),
         "Warning signs": res["red_flags"].map(lambda f: "; ".join(f) if f else ""),
+        "Cautions": res["cautions"].map(lambda f: "; ".join(f) if isinstance(f, list) else "")
+        if "cautions" in res else "",
         "Business quality": res["quality"],
         "1-month return": res["ret_20d"], "Volume vs 50-day": res["vol_ratio_5_50"],
     })
@@ -202,7 +204,9 @@ elif page == "Deep dive":
     sym = st.selectbox("Stock", options, format_func=lambda s: f"{s} · {table.set_index('symbol').loc[s, 'company']}")
     row = table.set_index("symbol").loc[sym]
     research = scan.research.get(sym, {})
-    combo = combine_one(row["p_technical"], base, research, weights, penalty, scan.prob_spread)
+    tech_notes = row.get("cautions")
+    combo = combine_one(row["p_technical"], base, research, weights, penalty, scan.prob_spread,
+                        tech_notes if isinstance(tech_notes, list) else None)
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Final probability", pct(combo["p_final"]), f"{combo['edge']:+.1%} vs average")
@@ -220,6 +224,8 @@ elif page == "Deep dive":
                      None if pd.isna(p) else f"{p:.0%} chance up", delta_color="off", help=FC_HELP)
     for f in combo["red_flags"]:
         st.error(f"⚠️ {f}")
+    for f in combo["cautions"]:
+        st.warning(f"Caution: {f}")
     if not research:
         st.info("Not in the researched shortlist: only the price & volume model applies. "
                 "Raise 'Stocks to research in depth' in the sidebar to include it.")
@@ -281,6 +287,8 @@ elif page == "Deep dive":
                         st.markdown(f"{k}: **{v}**")
                 for f in r.red_flags:
                     st.markdown(f":red[⚠️ {f}]")
+                for f in getattr(r, "cautions", []) or []:
+                    st.markdown(f":orange[Caution: {f}]")
 
 elif page == "Backtest":
     rep = scan.report

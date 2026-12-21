@@ -43,6 +43,7 @@ class SourceResult:
     red_flags: list[str] = field(default_factory=list)
     details: dict = field(default_factory=dict)
     error: str | None = None
+    cautions: list[str] = field(default_factory=list)   # shown to you, no effect on the probability
 
 
 def _clip(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
@@ -178,15 +179,26 @@ def score_debt(info: dict, interest_coverage: float | None = None, sector: str =
                         confidence=min(1.0, len(parts) / 3), red_flags=flags, details=d)
 
 
-def score_analysts(info: dict) -> SourceResult:
+def score_analysts(info: dict, month_ago: float | None = None) -> SourceResult:
+    """Analyst targets and consensus.
+
+    month_ago: the closing price about 20 trading days ago. Targets are revised
+    slowly, so after a sharp fall the gap to an old target looks like 'upside'.
+    Upside is therefore measured from the higher of today's price and last
+    month's, and confidence is halved when the price moved over 10% in a month.
+    """
     price = _num(info, "currentPrice") or _num(info, "regularMarketPrice")
     target = _num(info, "targetMeanPrice")
     n = _num(info, "numberOfAnalystOpinions") or 0
     rec = _num(info, "recommendationMean")  # 1 = strong buy .. 5 = sell
-    parts, d = [], {}
+    parts, d, cautions = [], {}, []
+    moved = price / month_ago - 1 if price and month_ago else 0.0
     if price and target:
-        up = target / price - 1
-        d["Mean target"] = f"₹{target:,.0f} ({up:+.1%})"
+        ref = max(price, month_ago or price)
+        up = target / ref - 1
+        d["Mean target"] = f"₹{target:,.0f} ({target / price - 1:+.1%} from today)"
+        if ref > price:
+            d["Upside used"] = f"{up:+.1%} (from last month's ₹{ref:,.0f}: targets lag a fall)"
         parts.append(_clip(up / 0.2))
     if rec is not None:
         d["Consensus (1 buy - 5 sell)"] = f"{rec:.1f}"
@@ -194,8 +206,12 @@ def score_analysts(info: dict) -> SourceResult:
     d["Analysts"] = int(n)
     if not parts or n == 0:
         return SourceResult("analysts", details=d, error="No analyst coverage")
-    return SourceResult("analysts", score=_clip(float(np.mean(parts))),
-                        confidence=min(1.0, n / 10), details=d)
+    conf = min(1.0, n / 10)
+    if abs(moved) > 0.10:
+        conf *= 0.5
+        cautions.append(f"Price moved {moved:+.0%} in a month: analyst targets may be out of date")
+    return SourceResult("analysts", score=_clip(float(np.mean(parts))), confidence=conf,
+                        details=d, cautions=cautions)
 
 
 def score_delivery(today_pct: float | None, avg_pct: float | None = None) -> SourceResult:
@@ -209,16 +225,51 @@ def score_delivery(today_pct: float | None, avg_pct: float | None = None) -> Sou
     return SourceResult("delivery", score=_clip((today_pct - ref) / 20), confidence=0.7, details=d)
 
 
+# Exchange queries: the exchange asked the company to explain news or an unusual move.
+_CLARIFICATION = re.compile(r"clarification|news verification|spurt in volume|movement in price|"
+                            r"price movement|sought.{0,20}information")
+# Housekeeping filings: say nothing about the business.
+_ROUTINE = re.compile(
+    r"incorporat|trading window|newspaper|change in director|appointment of director|"
+    r"resignation|cessation|debenture|non.convertible|\bncds?\b|commercial paper|"
+    r"analysts?/institutional|investor meet|analyst meet|con\. call|conference call|earnings call|"
+    r"loss of share|duplicate share|certificate under|compliance certificate|esop|esos|esps|"
+    r"allotment|record date|book closure|shareholders meeting|postal ballot|"
+    r"intimation of (?:the )?(?:schedule|meeting)|closure of trading|reg\. 74|regulation 74")
+_POSITIVE_EVENTS = re.compile(r"order|contract|award|acquisition|bonus|buyback|dividend|split|"
+                              r"capacity|approval")
+
+
+def filing_kind(title: str) -> str:
+    """'clarification', 'routine' or 'event' (anything that may matter)."""
+    t = title.lower()
+    if _CLARIFICATION.search(t):
+        return "clarification"
+    if _ROUTINE.search(t):
+        return "routine"
+    return "event"
+
+
 def score_filings(titles: list[str]) -> SourceResult:
+    """Company announcements. Routine housekeeping counts as neutral; an exchange
+    asking for a clarification is a caution and pulls the score down."""
     if not titles:
         return SourceResult("filings", details={"Recent filings": 0}, error="No recent filings")
-    s, flags = text_sentiment(titles)
-    positive_events = r"(order|contract|award|acquisition|bonus|buyback|dividend|split|capacity|approval)"
-    bonus = sum(bool(re.search(positive_events, t.lower())) for t in titles)
-    score = _clip(s * 0.6 + min(bonus, 3) * 0.15)
-    return SourceResult("filings", score=score, confidence=min(1.0, len(titles) / 5),
-                        red_flags=flags, details={"Recent filings": len(titles),
-                                                  "headlines": titles[:10]})
+    kinds = [filing_kind(t) for t in titles]
+    events = [t for t, k in zip(titles, kinds) if k == "event"]
+    n_clar = kinds.count("clarification")
+    _, flags = text_sentiment(titles)            # red flags from every filing
+    s = text_sentiment(events)[0] if events else 0.0
+    bonus = sum(bool(_POSITIVE_EVENTS.search(t.lower())) for t in events)
+    score = _clip(s * 0.6 + min(bonus, 3) * 0.15 - min(n_clar, 2) * 0.3)
+    cautions = ([f"The exchange asked for a clarification ({n_clar} in the last month): "
+                 "unusual price/volume or news the company had to explain"] if n_clar else [])
+    return SourceResult("filings", score=score,
+                        confidence=min(1.0, max(len(events) + n_clar, 1) / 5),
+                        red_flags=flags, cautions=cautions,
+                        details={"Recent filings": len(titles), "Routine (neutral)": kinds.count("routine"),
+                                 "headlines": [f"{t} ({k})" if k != "event" else t
+                                               for t, k in zip(titles, kinds)][:10]})
 
 
 def score_news(headlines: list[str]) -> SourceResult:
@@ -349,17 +400,123 @@ def fetch_delivery_table(days: int = 10, lookback: int = 25):
     latest_day = allx["day"].max()
     latest = allx[allx["day"] == latest_day].set_index("SYMBOL")["DELIV_PER"]
     average = allx[allx["day"] < latest_day].groupby("SYMBOL")["DELIV_PER"].mean()
-    return pd.DataFrame({"latest": latest, "average": average})
+    out = pd.DataFrame({"latest": latest, "average": average})
+    out.attrs["day"] = latest_day
+    return out
 
 
-def fetch_delivery(table, symbol: str) -> SourceResult:
+def fetch_delivery(table, symbol: str, deals=None) -> SourceResult:
     if table is None:
-        return SourceResult("delivery", error="NSE delivery archive unreachable")
-    if symbol not in table.index or np.isnan(table.loc[symbol, "latest"]):
-        return SourceResult("delivery", error="Not in NSE delivery data")
-    row = table.loc[symbol]
-    avg = None if np.isnan(row["average"]) else float(row["average"])
-    return score_delivery(float(row["latest"]), avg)
+        r = SourceResult("delivery", error="NSE delivery archive unreachable")
+    elif symbol not in table.index or np.isnan(table.loc[symbol, "latest"]):
+        r = SourceResult("delivery", error="Not in NSE delivery data")
+    else:
+        row = table.loc[symbol]
+        avg = None if np.isnan(row["average"]) else float(row["average"])
+        r = score_delivery(float(row["latest"]), avg)
+    mine = deals_for(deals, symbol)
+    if len(mine):
+        r.cautions.extend(deal_cautions(mine))
+        day = table.attrs.get("day") if table is not None else None
+        if day is not None and (mine["date"] == day).any() and r.confidence > 0:
+            # A block deal is delivered in full, so that day's delivery % shows one
+            # holder's trade, not broad buying conviction.
+            r.confidence = 0.0
+            r.details["Not counted"] = "block/bulk deal on the latest day inflates delivery %"
+    return r
+
+
+# --------------------------------------------------------------------------
+# Bulk and block deals (NSE): big holders buying or selling in one go
+# --------------------------------------------------------------------------
+def _deal_frame(rows: list[dict], kind: str):
+    """Normalise NSE deal rows (JSON or CSV, whose column names differ) to
+    symbol, date, kind, side, qty, price, client."""
+    import pandas as pd
+
+    def col(r, *keys):
+        for k, v in r.items():
+            kk = str(k).lower().replace(" ", "").replace("_", "")
+            if any(key in kk for key in keys):
+                return v
+        return None
+
+    out = []
+    for r in rows:
+        sym = col(r, "symbol")
+        if not sym:
+            continue
+        price = col(r, "watp", "price")
+        qty = col(r, "qty", "quantity")
+        out.append({
+            "symbol": str(sym).strip().upper(), "kind": kind,
+            "date": pd.to_datetime(str(col(r, "date") or ""), dayfirst=True, errors="coerce"),
+            "side": str(col(r, "buysell", "buy/sell") or "").strip().upper(),
+            "qty": pd.to_numeric(str(qty).replace(",", ""), errors="coerce"),
+            "price": pd.to_numeric(str(price).replace(",", ""), errors="coerce"),
+            "client": str(col(r, "client") or "").strip(),
+        })
+    df = pd.DataFrame(out, columns=["symbol", "kind", "date", "side", "qty", "price", "client"])
+    df["date"] = df["date"].dt.date
+    return df
+
+
+def fetch_deals_table(nse: NSESession | None = None, days: int = 7):
+    """Every NSE bulk and block deal of the last `days` days in one table, or
+    None if NSE can't be reached. One download covers every stock."""
+    import io
+
+    import pandas as pd
+    import requests
+
+    nse = nse or NSESession()
+    frm = (datetime.now() - timedelta(days=days)).strftime("%d-%m-%Y")
+    to = datetime.now().strftime("%d-%m-%Y")
+    frames = []
+    for kind, path in (("Bulk", "historical/bulk-deals"), ("Block", "historical/block-deals")):
+        try:
+            j = nse.get(path, **{"from": frm, "to": to})
+            rows = j if isinstance(j, list) else j.get("data", [])
+            frames.append(_deal_frame(rows, kind))
+        except Exception:  # noqa: BLE001
+            # Fallback: today's file from NSE's archive.
+            try:
+                r = requests.get(f"https://nsearchives.nseindia.com/content/equities/{kind.lower()}.csv",
+                                 headers=UA, timeout=15)
+                if r.status_code == 200:
+                    frames.append(_deal_frame(pd.read_csv(io.BytesIO(r.content)).to_dict("records"), kind))
+            except Exception:  # noqa: BLE001
+                pass
+    if not frames:
+        return None
+    return pd.concat(frames, ignore_index=True)
+
+
+def deals_for(deals, symbol: str):
+    import pandas as pd
+    if deals is None or not len(deals):
+        return pd.DataFrame(columns=["symbol", "kind", "date", "side", "qty", "price", "client"])
+    return deals[deals["symbol"] == symbol.upper()]
+
+
+def deal_cautions(mine) -> list[str]:
+    """One line per deal day and side, e.g. 'Block deal on 19 Dec: 4.1 crore shares
+    sold (₹10,500 cr) by …: the volume spike is one big trade, not broad buying'."""
+    out = []
+    for (day, kind, side), g in mine.groupby(["date", "kind", "side"], sort=True):
+        qty = g["qty"].sum()
+        value = (g["qty"] * g["price"]).sum() / 1e7
+        who = ", ".join(sorted({c for c in g["client"] if c}))[:80]
+        verb = {"BUY": "bought", "SELL": "sold"}.get(side, "traded")
+        text = f"{kind} deal on {day:%d %b}: {qty / 1e5:,.1f} lakh shares {verb}"
+        if value == value and value > 0:
+            text += f" (₹{value:,.0f} cr)"
+        if who:
+            text += f" by {who}"
+        if side == "SELL":
+            text += ": a large holder sold, and the volume spike is that trade, not broad buying"
+        out.append(text)
+    return out
 
 
 def fetch_filings(nse: NSESession, symbol: str, days: int = 30) -> SourceResult:
@@ -486,7 +643,8 @@ def fetch_forums(company: str, symbol: str) -> SourceResult:
 
 
 def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
-                  nse: NSESession | None = None, delivery_table=None) -> dict[str, SourceResult]:
+                  nse: NSESession | None = None, delivery_table=None, deals=None,
+                  month_ago: float | None = None) -> dict[str, SourceResult]:
     from . import screener
 
     out: dict[str, SourceResult] = {}
@@ -494,7 +652,7 @@ def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
         info, cover = _yahoo(symbol, exchange)
         out["fundamentals"] = score_fundamentals(info)
         out["debt"] = score_debt(info, cover, sector)
-        out["analysts"] = score_analysts(info)
+        out["analysts"] = score_analysts(info, month_ago)
     except Exception as e:  # noqa: BLE001
         for s in ("fundamentals", "debt", "analysts"):
             out[s] = SourceResult(s, error=f"Yahoo: {e.__class__.__name__}")
@@ -510,7 +668,7 @@ def research_live(symbol: str, company: str, sector: str, exchange: str = "NSE",
         if dbt.confidence > 0 or sector in {"Banks", "Financials", "Insurance"}:
             out["debt"] = dbt
     nse = nse or NSESession()
-    out["delivery"] = fetch_delivery(delivery_table, symbol)
+    out["delivery"] = fetch_delivery(delivery_table, symbol, deals)
     out["filings"] = fetch_filings(nse, symbol)
     out["news"] = fetch_news(company, symbol)
     out["forums"] = fetch_forums(company, symbol)

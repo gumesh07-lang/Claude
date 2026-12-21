@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import data, forecast, research
+from . import data, extremes, forecast, research
 from .features import build_panel, heat_score
 from .model import ModelReport, train_and_test
 from .universe import NAMES, SECTORS, UNIVERSE
@@ -62,6 +62,11 @@ def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon
     known = {horizon: today.set_index("symbol")["p_technical"]}
     fc, fc_report = forecast.run(panel, known_prob=known)
     today = today.merge(fc, on="symbol", how="left")
+    # Cautions for stocks far outside their usual range (shown, not penalised).
+    ext = extremes.cautions(panel, today["date"].max())
+    today = today.merge(ext, on="symbol", how="left")
+    today["cautions"] = today["cautions"].map(lambda c: c if isinstance(c, list) else [])
+    today["n_extreme"] = today["n_extreme"].fillna(0).astype(int)
     today["heat"] = today.apply(heat_score, axis=1)
     today["company"] = today["symbol"].map(NAMES)
     today["sector"] = today["symbol"].map(SECTORS)
@@ -77,12 +82,18 @@ def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon
     fn = research.research_live if mode == "live" else research.research_demo
     nse = research.NSESession() if mode == "live" else None
     delivery = research.fetch_delivery_table() if mode == "live" else None
+    deals = research.fetch_deals_table(nse) if mode == "live" else None
+    if mode == "live":
+        log.info("Bulk/block deals: %s", "unavailable" if deals is None else f"{len(deals)} in the last week")
     results: dict[str, dict] = {}
 
     def one(sym):
         kw = {"exchange": exchange, "nse": nse}
         if mode == "live":
             kw["delivery_table"] = delivery
+            kw["deals"] = deals
+            close = prices[sym]["Close"].dropna()
+            kw["month_ago"] = float(close.iloc[-21]) if len(close) > 21 else None
         return sym, fn(sym, NAMES.get(sym, sym), SECTORS.get(sym, ""), **kw)
 
     # Few workers: NSE and Reddit rate-limit aggressive clients.
