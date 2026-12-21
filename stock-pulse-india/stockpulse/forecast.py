@@ -41,18 +41,28 @@ def _regressor() -> HistGradientBoostingRegressor:
 
 
 class ReturnModel:
-    """Gradient boosting for the expected return, then scaled to be realistic.
+    """Gradient boosting for the expected return, made realistic in two steps.
 
-    Raw forecasts are too extreme: the best and worst stocks rarely move as far
-    as forecast. So, as with the probabilities, the model is first trained on
-    the earlier 80% of its dates and checked on the latest 20%: the slope of
-    actual on forecast there (kept between 0 and 1) shrinks every forecast
-    towards the average. The average forecast is then set to the long-run
-    average return, so a bull or bear phase in the checking slice doesn't
-    tilt everything."""
+    1. Market level: the model can't time the whole market, so every forecast is
+       centred on the long-run average return for the period.
+    2. Stock vs stock: raw forecasts spread stocks far too widely. The model is
+       trained on the earlier 80% of its dates and checked on the latest 20%;
+       the slope of actual on forecast there, comparing stocks on the same day,
+       shrinks the spread. It is kept between 0.1 and 1, so the ranking is
+       never thrown away or flipped by one noisy slice.
+
+    forecast = long-run average + slope x (raw forecast - that day's average raw forecast)
+    """
+
+    MIN_SLOPE, MAX_SLOPE = 0.1, 1.0
 
     def __init__(self, horizon: int, cal_fraction: float = 0.2):
         self.horizon, self.cal_fraction = horizon, cal_fraction
+
+    @staticmethod
+    def _demean(values, dates) -> np.ndarray:
+        v = pd.Series(np.asarray(values, dtype=float))
+        return (v - v.groupby(np.asarray(dates)).transform("mean")).to_numpy()
 
     def fit(self, df: pd.DataFrame, cols: list[str], target: str) -> "ReturnModel":
         self.cols = cols
@@ -61,23 +71,24 @@ class ReturnModel:
         yc = y.clip(self.lo, self.hi)
         dates = np.sort(df["date"].unique())
         cut = int(len(dates) * (1 - self.cal_fraction))
-        fit_rows = df["date"].isin(dates[: max(cut - self.horizon, 1)])
-        cal_rows = df["date"].isin(dates[cut:])
-        self.slope = 1.0
+        fit_rows = df["date"].isin(dates[: max(cut - self.horizon, 1)]).to_numpy()
+        cal_rows = df["date"].isin(dates[cut:]).to_numpy()
+        self.slope = self.MAX_SLOPE
         if fit_rows.sum() > 1000 and cal_rows.sum() > 1000:
             reg = _regressor().fit(df.loc[fit_rows, cols], yc[fit_rows])
-            f, a = reg.predict(df.loc[cal_rows, cols]), yc[cal_rows].to_numpy()
+            cal_dates = df.loc[cal_rows, "date"].to_numpy()
+            f = self._demean(reg.predict(df.loc[cal_rows, cols]), cal_dates)
+            a = self._demean(yc[cal_rows].to_numpy(), cal_dates)
             var = float(np.var(f))
             if var > 0:
-                self.slope = float(np.clip(np.cov(f, a)[0, 1] / var, 0.0, 1.0))
+                self.slope = float(np.clip(np.mean(f * a) / var, self.MIN_SLOPE, self.MAX_SLOPE))
         self.reg = _regressor().fit(df[cols], yc)
-        raw = self.reg.predict(df[cols])
-        self.intercept = float(yc.mean() - self.slope * raw.mean())
+        self.level = float(yc.mean())
         return self
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
-        raw = self.reg.predict(df[self.cols])
-        return np.clip(self.intercept + self.slope * raw, self.lo, self.hi)
+        raw = self._demean(self.reg.predict(df[self.cols]), df["date"].to_numpy())
+        return np.clip(self.level + self.slope * raw, self.lo, self.hi)
 
 
 @dataclass
