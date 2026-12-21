@@ -94,15 +94,17 @@ class CalibratedModel:
         return _sigmoid(self.slope * self._z(df).ravel() + self.intercept)
 
 
-def _cross_sectional(panel: pd.DataFrame) -> pd.DataFrame:
+def _cross_sectional(panel: pd.DataFrame, features: list[str] | None = None) -> pd.DataFrame:
     """Add each feature's percentile rank within its date (market-relative view)."""
-    ranked = panel.groupby("date")[FEATURE_COLUMNS].rank(pct=True)
-    ranked.columns = [f"{c}_xs" for c in FEATURE_COLUMNS]
+    features = features or FEATURE_COLUMNS
+    ranked = panel.groupby("date")[features].rank(pct=True)
+    ranked.columns = [f"{c}_xs" for c in features]
     return pd.concat([panel, ranked], axis=1)
 
 
-def model_columns() -> list[str]:
-    return FEATURE_COLUMNS + [f"{c}_xs" for c in FEATURE_COLUMNS]
+def model_columns(features: list[str] | None = None) -> list[str]:
+    features = features or FEATURE_COLUMNS
+    return features + [f"{c}_xs" for c in features]
 
 
 MAX_TRAIN_ROWS = 150_000  # subsample for speed; plenty for ~25 features
@@ -110,6 +112,29 @@ MAX_TRAIN_ROWS = 150_000  # subsample for speed; plenty for ~25 features
 
 def _subsample(df: pd.DataFrame, n: int = MAX_TRAIN_ROWS) -> pd.DataFrame:
     return df if len(df) <= n else df.sample(n, random_state=1)
+
+
+def test_years(labelled: pd.DataFrame, max_test_years: int = 5, min_train_years: float = 2.0) -> list[int]:
+    first = labelled["date"].min()
+    years = sorted(labelled["date"].dt.year.unique())
+    return [y for y in years
+            if (pd.Timestamp(f"{y}-01-01") - first).days >= 365 * min_train_years][-max_test_years:]
+
+
+def walk_forward(labelled: pd.DataFrame, cols: list[str], horizon: int, years: list[int]):
+    """Yield (year, model, training rows, test rows with column p) for each test year.
+
+    The model for a year sees only rows dated before that year, less a gap of
+    1.5 x horizon days so no training label overlaps the test year."""
+    for y in years:
+        start = pd.Timestamp(f"{y}-01-01")
+        cutoff = start - pd.Timedelta(days=int(horizon * 1.5))
+        tr = labelled[labelled["date"] < cutoff]
+        te = labelled[labelled["date"].dt.year == y]
+        if len(te) < 200 or tr["target"].nunique() < 2:
+            continue
+        m = CalibratedModel(horizon).fit(_subsample(tr), cols)
+        yield y, m, tr, te.assign(p=m.predict_proba(te))
 
 
 def train_and_test(panel: pd.DataFrame, horizon: int = 20, max_test_years: int = 5,
@@ -128,22 +153,12 @@ def train_and_test(panel: pd.DataFrame, horizon: int = 20, max_test_years: int =
     labelled = panel.dropna(subset=["target"])
     report = ModelReport()
     first = labelled["date"].min()
-    years = sorted(labelled["date"].dt.year.unique())
-    test_years = [y for y in years
-                  if (pd.Timestamp(f"{y}-01-01") - first).days >= 365 * min_train_years][-max_test_years:]
-    if not test_years:
+    years = test_years(labelled, max_test_years, min_train_years)
+    if not years:
         raise ValueError("Not enough history to train and test the model.")
 
     folds, yearly, last_model = [], [], None
-    for y in test_years:
-        start = pd.Timestamp(f"{y}-01-01")
-        cutoff = start - pd.Timedelta(days=int(horizon * 1.5))  # gap: no label overlaps the test year
-        tr = labelled[labelled["date"] < cutoff]
-        te = labelled[labelled["date"].dt.year == y]
-        if len(te) < 200 or tr["target"].nunique() < 2:
-            continue
-        m = CalibratedModel(horizon).fit(_subsample(tr), cols)
-        te = te.assign(p=m.predict_proba(te))
+    for y, m, tr, te in walk_forward(labelled, cols, horizon, years):
         folds.append(te)
         last_model = m
         dts = np.sort(te["date"].unique())[::horizon]

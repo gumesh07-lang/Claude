@@ -102,6 +102,8 @@ stockpulse/features.py  price & volume signals
 stockpulse/model.py     the model, the time-split test and calibration
 stockpulse/research.py  Yahoo figures, analysts, NSE, news, Reddit
 stockpulse/screener.py  company figures, debt and shareholding from Screener.in
+stockpulse/fundamentals_history.py  Screener figures as known on each past date
+check_fundamentals.py   tests whether fundamentals improve the picks (see METHOD.md)
 stockpulse/moneycontrol.py  Moneycontrol message-board posts, votes and summary
 stockpulse/combine.py   combining the evidence into one probability
 stockpulse/pipeline.py  runs the whole scan
@@ -115,7 +117,7 @@ METHOD.md               the explanation shown on the Method screen
 ## Limits
 
 - On real NSE data (2019 to 2026) the price & volume model's top picks beat the average stock in 5 of 8 years, by a small margin. Treat its probabilities as a nudge, not a forecast.
-- Only the price & volume model is tested against history. How much the other sources move the probability is judgment; you can change the weights in the sidebar.
+- Fundamentals, debt and delivery were tested against 2019–2026 with `check_fundamentals.py`: over 20-day holding periods they didn't improve the picks (results in METHOD.md). News, forums, filings and analysts can't be tested (no free history). You can change every weight in the sidebar.
 - Free data has gaps. Yahoo's figures for Indian stocks can be out of date, and NSE and Reddit may block frequent requests. A source that fails shows "no data" and doesn't count.
 - Stock codes change after renames. Codes Yahoo doesn't recognise are skipped, so edit `stockpulse/universe.py` if a stock is missing.
 - **Not investment advice.** Probabilities are estimates and can be wrong.
