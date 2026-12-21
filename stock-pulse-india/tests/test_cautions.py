@@ -65,3 +65,23 @@ def test_extreme_situation_flagged():
     out = extremes.cautions(panel).set_index("symbol")
     assert out.loc["AAA", "n_extreme"] >= 5 and len(out.loc["AAA", "cautions"]) == 2
     assert out.loc["BBB", "cautions"] == []
+
+
+def test_deals_kept_between_scans(tmp_path, monkeypatch):
+    keep = tmp_path / "deals.csv"
+    monkeypatch.setenv("STOCKPULSE_DEALS_FILE", str(keep))
+    today = dt.date.today().strftime("%d-%b-%Y")
+
+    class Fake:
+        def __init__(self, sym):
+            self.sym = sym
+
+        def get(self, path, **_):
+            if "block" in path:
+                return {"data": [{"BD_DT_DATE": today, "BD_SYMBOL": self.sym, "BD_BUY_SELL": "SELL",
+                                  "BD_QTY_TRD": "100", "BD_TP_WATP": "10", "BD_CLIENT_NAME": "X"}]}
+            return {"data": []}
+
+    research.fetch_deals_table(Fake("AAA"))
+    t = research.fetch_deals_table(Fake("BBB"))
+    assert set(t["symbol"]) == {"AAA", "BBB"} and len(t) == 2

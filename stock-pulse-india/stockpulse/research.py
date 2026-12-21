@@ -457,7 +457,7 @@ def _deal_frame(rows: list[dict], kind: str):
             "client": str(col(r, "client") or "").strip(),
         })
     df = pd.DataFrame(out, columns=["symbol", "kind", "date", "side", "qty", "price", "client"])
-    df["date"] = df["date"].dt.date
+    df["date"] = pd.to_datetime(df["date"]).dt.date
     return df
 
 
@@ -487,9 +487,30 @@ def fetch_deals_table(nse: NSESession | None = None, days: int = 7):
                     frames.append(_deal_frame(pd.read_csv(io.BytesIO(r.content)).to_dict("records"), kind))
             except Exception:  # noqa: BLE001
                 pass
+    # NSE's files hold only the latest day, so keep the deals already seen (the
+    # daily scan stores them on the pick-log branch) to cover the whole window.
+    import os
+    keep = os.environ.get("STOCKPULSE_DEALS_FILE")
+    if keep:
+        try:
+            if os.path.exists(keep):
+                old = pd.read_csv(keep, parse_dates=["date"])
+                old["date"] = old["date"].dt.date
+                frames.append(old)
+        except Exception:  # noqa: BLE001
+            pass
     if not frames:
         return None
-    return pd.concat(frames, ignore_index=True)
+    out = pd.concat(frames, ignore_index=True).drop_duplicates(
+        subset=["symbol", "kind", "date", "side", "qty", "price", "client"])
+    if keep:
+        try:
+            cutoff = (datetime.now() - timedelta(days=60)).date()
+            out[out["date"] >= cutoff].to_csv(keep, index=False)
+        except Exception:  # noqa: BLE001
+            pass
+    cutoff = (datetime.now() - timedelta(days=days)).date()
+    return out[out["date"] >= cutoff].reset_index(drop=True)
 
 
 def deals_for(deals, symbol: str):
