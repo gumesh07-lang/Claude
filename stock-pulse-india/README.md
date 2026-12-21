@@ -11,7 +11,7 @@ It estimates, for each of about 110 liquid Indian stocks, the probability that t
 - **NSE delivery %** and **company filings**
 - **News** (Google News India) and **forums** (Moneycontrol message boards, plus four Indian stock-market subreddits)
 
-Warning signs (fraud, investigations, pledged shares, high debt) pull the probability down. Stocks are ranked by how far they beat the average and how many of the 8 sources agree.
+Warning signs (fraud, investigations, pledged shares, high debt) pull the probability down. Cautions (a bulk or block deal, an extreme price/volume situation, stale analyst targets, an exchange clarification request) are shown next to the stock without changing its probability. Stocks are ranked by how far they beat the average and how many of the 8 sources agree.
 
 ## Screens
 

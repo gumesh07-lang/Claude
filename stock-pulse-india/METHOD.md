@@ -24,9 +24,9 @@ The top stocks by model probability, plus the hottest few, get deeper research:
 |---|---|
 | Company figures | From Screener.in (Yahoo as a fallback): return on equity and on capital, latest quarter's sales and profit against a year earlier, margins, free cash flow, P/E, promoter holding and its 1-year change, foreign and domestic institutions buying or selling |
 | Debt & equity | Debt-to-equity and interest coverage from Screener.in's balance sheet and P&L (skipped for banks and lenders) |
-| Analyst targets | Mean price target against today's price, buy/sell consensus, number of analysts |
-| NSE delivery % | Share of traded shares actually taken into demat (real buying, not intraday trading), latest day against its 2-week average, from NSE's daily file |
-| Company filings | NSE corporate announcements in the last 30 days (orders, buybacks, results…) |
+| Analyst targets | Mean price target, buy/sell consensus, number of analysts. Targets are revised slowly, so after a fall the upside is measured from the higher of today's price and the price a month ago, and confidence is halved when the price moved over 10% in a month |
+| NSE delivery % | Share of traded shares actually taken into demat (real buying, not intraday trading), latest day against its 2-week average, from NSE's daily file. Not counted on a day with a bulk or block deal, which is delivered in full and says nothing about broad buying |
+| Company filings | NSE corporate announcements in the last 30 days. Orders, buybacks, results and similar events count; housekeeping (new subsidiaries, director changes, debentures, trading window, newspaper notices, analyst meets) is neutral; the exchange asking the company for a clarification pulls the score down |
 | News | Google News India headlines from the last 7 days |
 | Forums | The last 7 days of posts on the stock's Moneycontrol message board (tip-group ads filtered out), plus four Indian subreddits when Reddit keys are set. Moneycontrol's buy/sell/hold vote, technical rating and AI summary of the discussion are shown on the Deep dive screen but not scored. Claims made in anonymous posts never count as warning signs. |
 
@@ -41,6 +41,13 @@ Starting from the model's probability, each source nudges it up or down:
 The nudges are kept small on purpose: together they can move a probability by a few points, not turn an average stock into a sure thing. Fundamentals, debt and delivery have now been tested against history (below); news, forums, filings and analysts can't be, because there's no free archive of what they said in past years.
 
 **Warning signs** (fraud, investigations, pledged shares, promoters selling 3+ points of their stake in a year, two loss-making quarters, high debt, weak interest coverage, auditor exits, defaults, short-seller reports) each pull the probability down.
+
+**Cautions** are shown next to a stock but don't change its probability:
+
+- *Bulk or block deal* in the last week (NSE's deal lists): a big holder bought or sold in one go, so a volume spike may be one trade rather than broad interest.
+- *Extreme situation*: 5 or more price/volume signals beyond their usual 1%–99% range. Tested on 2019–2026 (205,052 stock-days, `check_extremes.py`): the model was not over-confident there (those stocks rose more often than it predicted, 61% vs 58%), but they fell hard more often. Among the model's top-10 picks, 16.5% of the extreme ones fell over 10% within 20 days, against 5.4% of the others. Lowering their probability would have cost return, so they are flagged instead.
+- *Heavy-volume sell-off* in the last 5 days (5x normal volume, 3%+ fall): the model saw only 302 such days in eight years and was slightly over-confident after them.
+- *Stale analyst targets* and *exchange clarifications* (see the table above).
 
 Stocks are **ranked** by how far they beat the average, plus a bonus for each counted source that agrees (is bullish), minus warning signs. A source with weight 0 is shown but not counted.
 

@@ -48,6 +48,9 @@ def rows_from_scan(scan, table: pd.DataFrame) -> pd.DataFrame:
         "p_final": t["p_final"],
         "agree_count": t["agree_count"],
         "red_flags": t["red_flags"].map(len),
+        "cautions": t["cautions"].map(lambda c: len(c) if isinstance(c, list) else 0)
+        if "cautions" in t else 0,
+        "n_extreme": t["n_extreme"] if "n_extreme" in t else np.nan,
         "quality": t.get("quality"),
     })
     for h in HORIZONS:

@@ -131,6 +131,8 @@ def build_email(picks: pd.DataFrame, base_rate: float, as_of: pd.Timestamp, exch
                      f"1-month {r['ret_20d']:+.1%}")
         if r["red_flags"]:
             lines.append(f"   Warning: {'; '.join(r['red_flags'])}")
+        if isinstance(r.get("cautions"), list) and r["cautions"]:
+            lines.append(f"   Caution: {'; '.join(r['cautions'])}")
     if not len(picks):
         lines.append("No stock passed the criteria. That is normal on weak days; try lowering them in the dashboard.")
     if dropped:
@@ -145,6 +147,8 @@ def build_email(picks: pd.DataFrame, base_rate: float, as_of: pd.Timestamp, exch
                  'font-size:11px;margin-left:6px">NEW</span>') if previous and r["symbol"] in new else ""
         flags = (f'<div style="color:#b91c1c;font-size:12px">⚠ {e("; ".join(r["red_flags"]))}</div>'
                  if r["red_flags"] else "")
+        if isinstance(r.get("cautions"), list) and r["cautions"]:
+            flags += f'<div style="color:#b45309;font-size:12px">Caution: {e("; ".join(r["cautions"]))}</div>'
         bar = int(round(r["p_final"] * 100))
         rows.append(f"""
 <tr style="border-bottom:1px solid #e5e7eb">
