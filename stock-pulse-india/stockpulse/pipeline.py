@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import data, research
+from . import data, forecast, research
 from .features import build_panel, heat_score
 from .model import ModelReport, train_and_test
 from .universe import NAMES, SECTORS, UNIVERSE
@@ -26,6 +26,7 @@ class ScanResult:
     prices: dict[str, pd.DataFrame]
     index_close: pd.Series
     skipped: list[str] = field(default_factory=list)
+    forecast: "forecast.ForecastReport | None" = None   # accuracy of the multi-period forecasts
 
     @property
     def avg_prob(self) -> float:
@@ -56,6 +57,11 @@ def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon
     say(0.25, "Training and testing the price & volume model…")
     panel = build_panel(prices, index_close, horizon)
     _, report, today = train_and_test(panel, horizon)
+
+    say(0.35, "Forecasting returns over 5, 20, 30 and 60 days…")
+    known = {horizon: today.set_index("symbol")["p_technical"]}
+    fc, fc_report = forecast.run(panel, known_prob=known)
+    today = today.merge(fc, on="symbol", how="left")
     today["heat"] = today.apply(heat_score, axis=1)
     today["company"] = today["symbol"].map(NAMES)
     today["sector"] = today["symbol"].map(SECTORS)
@@ -87,4 +93,4 @@ def run_scan(mode: str = "demo", exchange: str = "NSE", top_k: int = 30, horizon
 
     say(1.0, "Done")
     return ScanResult(mode, exchange, pd.Timestamp(today["date"].max()), today, report,
-                      results, prices, index_close, skipped)
+                      results, prices, index_close, skipped, fc_report)

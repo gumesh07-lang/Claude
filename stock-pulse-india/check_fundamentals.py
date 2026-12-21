@@ -8,7 +8,10 @@ Compares, year by year (each year's model trained only on earlier years):
   C. The model retrained with Screener's history as extra inputs
   D. Fundamentals alone: the dashboard's fundamentals + debt + delivery score
 
-Usage:  python check_fundamentals.py [--exchange NSE] [--years 8] [--out results]
+Usage:  python check_fundamentals.py [--exchange NSE] [--years 8] [--horizon 20] [--out results]
+
+--horizon is the holding period in trading days (20 = about a month,
+60 = three months, 120 = six months). Picks are made every 20 days either way.
 Needs internet (Yahoo prices, Screener.in). The first run downloads about
 700 Screener pages and charts (~10 minutes); they are cached for later runs.
 """
@@ -32,14 +35,14 @@ from stockpulse.screener import FINANCIAL_SECTORS
 warnings.filterwarnings("ignore")
 pd.set_option("display.width", 220)
 pd.set_option("display.max_columns", 20)
-HORIZON, TOP_N = 20, 10
+HORIZON, TOP_N, STEP = 20, 10, 20  # hold HORIZON days, buy every STEP days
 
 
 def picks_by_year(df: pd.DataFrame, col: str) -> pd.DataFrame:
-    """Every 20 trading days buy the top 10 by `col`, hold 20 days."""
+    """Every STEP trading days buy the top 10 by `col`, hold HORIZON days."""
     rows = []
     for y, g in df.groupby(df["date"].dt.year):
-        dates = np.sort(g["date"].unique())[::HORIZON]
+        dates = np.sort(g["date"].unique())[::STEP]
         sel = g[g["date"].isin(dates)].dropna(subset=[col])
         top = sel.groupby("date", group_keys=False).apply(lambda d: d.nlargest(TOP_N, col))
         rows.append({"Year": y, "Top 10 avg return": top["fwd_ret"].mean(),
@@ -53,7 +56,7 @@ def picks_by_year(df: pd.DataFrame, col: str) -> pd.DataFrame:
 
 def summary(name: str, yr: pd.DataFrame) -> dict:
     return {"Method": name,
-            "Top 10 avg return / 20 days": yr["Top 10 avg return"].mean(),
+            "Top 10 avg return": yr["Top 10 avg return"].mean(),
             "All stocks": yr["All stocks avg return"].mean(),
             "Edge": (yr["Top 10 avg return"] - yr["All stocks avg return"]).mean(),
             "Years beating all": f"{int(yr['Beat all'].sum())} of {len(yr)}",
@@ -62,8 +65,8 @@ def summary(name: str, yr: pd.DataFrame) -> dict:
 
 
 def information_coefficients(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
-    """Per feature: average same-day rank correlation with the next 20 days' return."""
-    dates = np.sort(df["date"].unique())[::HORIZON]
+    """Per feature: average same-day rank correlation with the next HORIZON days' return."""
+    dates = np.sort(df["date"].unique())[::STEP]
     sub = df[df["date"].isin(dates)]
     rows = []
     for c in cols:
@@ -87,9 +90,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exchange", default="NSE")
     ap.add_argument("--years", type=int, default=8)
+    ap.add_argument("--horizon", type=int, default=20)
     ap.add_argument("--out", default="results")
     ap.add_argument("--cache", default=str(Path(tempfile.gettempdir()) / "screener_history"))
     a = ap.parse_args()
+    global HORIZON
+    HORIZON = a.horizon
     t0 = time.time()
 
     symbols = list(universe.NAMES)
@@ -153,7 +159,7 @@ def main():
         sums.append(summary(name, yr))
         yearly.append(yr.assign(Method=name))
     sums = pd.DataFrame(sums)
-    print("\n=== Summary (average per 20-day holding period) ===")
+    print(f"\n=== Summary (average per {HORIZON}-day holding period) ===")
     print(sums.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     yearly = pd.concat(yearly)
     print("\n=== Top-10 average return by year ===")
@@ -163,7 +169,7 @@ def main():
 
     ic = information_coefficients(fa.join(df[["fund_score", "debt_score", "deliv_score"]]),
                                   fh.MODEL_FEATURES + ["fund_score", "debt_score", "deliv_score"])
-    print("\n=== Which Screener figures predicted the next 20 days? (test years) ===")
+    print(f"\n=== Which Screener figures predicted the next {HORIZON} days? (test years) ===")
     print(ic.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
 
     edges = np.unique(np.quantile(df["p_rich"].dropna(), np.linspace(0, 1, 8)))
@@ -173,9 +179,9 @@ def main():
     print("\n=== C: predicted chance vs share that rose ===")
     print(cal.to_string(float_format=lambda x: f"{x:.3f}"))
 
-    sums.to_csv(out / f"fundamentals_summary_{a.exchange}.csv", index=False)
-    yearly.to_csv(out / f"fundamentals_yearly_{a.exchange}.csv", index=False)
-    ic.to_csv(out / f"fundamentals_ic_{a.exchange}.csv", index=False)
+    sums.to_csv(out / f"fundamentals_summary_{a.exchange}_h{HORIZON}.csv", index=False)
+    yearly.to_csv(out / f"fundamentals_yearly_{a.exchange}_h{HORIZON}.csv", index=False)
+    ic.to_csv(out / f"fundamentals_ic_{a.exchange}_h{HORIZON}.csv", index=False)
     print(f"\nSaved to {out}/ ({time.time() - t0:.0f}s)")
 
 

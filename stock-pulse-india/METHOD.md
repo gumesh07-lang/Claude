@@ -44,6 +44,30 @@ The nudges are kept small on purpose: together they can move a probability by a 
 
 Stocks are **ranked** by how far they beat the average, plus a bonus for each of the 8 sources that agrees (is bullish), minus warning signs.
 
+### Expected return over 5, 20, 30 and 60 days
+
+For each period (in trading days) two more models learn from the same price and volume signals:
+
+- **Chance up:** a calibrated classifier for the chance the price is higher at the end of the period. For 20 days it is the main model's figure.
+- **Expected return:** a regressor for the average return over the period. The model can't time the whole market, so every forecast starts from the long-run average return for the period. Each stock's difference from the day's average is then shrunk to what really happened on held-back recent data. The shrink factor is kept between 0.1 and 1.
+
+The table shows them as **+2.1% (58%)**: about +2.1% expected on average, with a 58% chance of being higher.
+
+**How accurate (NSE, 2019–2026, each year's models trained only on earlier years):**
+
+| Period | Rank correlation of forecast with actual | Top 10 by forecast | All stocks | Chance up shown (top 10) | Actually rose (top 10) |
+|---|---|---|---|---|---|
+| 5 days | 0.023 | +0.36% | +0.16% | 54% | 51% |
+| 20 days | 0.035 | +3.10% | +2.00% | 58% | 58% |
+| 30 days | 0.024 | +3.33% | +2.63% | 60% | 54% |
+| 60 days | 0.020 | +8.95% | +6.28% | 62% | 62% |
+
+What this means:
+- The forecasts rank stocks slightly better than chance. Picking the 10 highest forecasts beat the average stock at every period.
+- The edge is small and uneven. Outside the very top picks, a higher forecast didn't reliably mean a higher return.
+- The chance-up figures are mostly the market's normal rate of rising for that period: about 53% over 5 days and about 60% over 60 days. They barely separate one stock from another.
+- For a single stock, the actual return will often be far from the forecast. Use the forecasts to compare stocks, not to predict one stock's price.
+
 ### Do fundamentals help? (tested December 2026)
 
 `check_fundamentals.py` replays 2019–2026 on the NSE list (108 stocks), using Screener.in's history: weekly P/E, price-to-book, EV/EBITDA and delivery %, trailing-12-month EPS, sales and EBITDA, quarterly margins, and annual debt, interest and ROCE. Each figure is used only from the date it was public (quarterly results 45–60 days after the quarter, annual figures 75 days after the year end). Each year's model is trained only on earlier years. Picks: top 10 every 20 trading days, held 20 days.

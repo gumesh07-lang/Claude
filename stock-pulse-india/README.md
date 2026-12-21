@@ -106,6 +106,8 @@ stockpulse/fundamentals_history.py  Screener figures as known on each past date
 check_fundamentals.py   tests whether fundamentals improve the picks (see METHOD.md)
 stockpulse/moneycontrol.py  Moneycontrol message-board posts, votes and summary
 stockpulse/combine.py   combining the evidence into one probability
+stockpulse/forecast.py  expected return and chance up over 5, 20, 30 and 60 days
+check_forecast.py       tests those forecasts on real prices (see METHOD.md)
 stockpulse/pipeline.py  runs the whole scan
 stockpulse/alerts.py    choosing alert picks, building and sending the email
 send_alerts.py          scan + email from the command line (for scheduling)
