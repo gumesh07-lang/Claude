@@ -12,7 +12,7 @@ import streamlit as st
 
 import os
 
-from stockpulse import alerts, snapshot
+from stockpulse import alerts, forecast, snapshot
 from stockpulse.combine import DEFAULT_WEIGHTS, RED_FLAG_PENALTY, combine_all, combine_one
 from stockpulse.features import FEATURE_LABELS
 from stockpulse.pipeline import run_scan
@@ -101,6 +101,19 @@ def pct(x):
     return "–" if pd.isna(x) else f"{x:.0%}"
 
 
+FC_HORIZONS = [h for h in forecast.HORIZONS if f"exp_ret_{h}" in table.columns]
+
+
+def forecast_columns(df: pd.DataFrame) -> dict:
+    """'Expected 5 days' -> '+1.2% (56%)' for each forecast period in the scan."""
+    return {f"{forecast.label(h)}: exp. return (chance up)": [
+        forecast.cell(e, p) for e, p in zip(df[f"exp_ret_{h}"], df[f"p_up_{h}"])] for h in FC_HORIZONS}
+
+
+FC_HELP = ("Expected return over the period in trading days, and in brackets the chance the price is "
+           "higher at the end. See the Backtest page for how accurate these have been.")
+
+
 # ---------------------------------------------------------------- pages
 if page == "Top picks":
     st.title("Top picks")
@@ -144,20 +157,31 @@ if page == "Top picks":
         "Warning signs": res["red_flags"].map(lambda f: "; ".join(f) if f else ""),
         "1-month return": res["ret_20d"], "Volume vs 50-day": res["vol_ratio_5_50"],
     })
+    fc_cols = forecast_columns(res)
+    for i, (name, vals) in enumerate(fc_cols.items()):
+        show.insert(7 + i, name, vals)
     st.dataframe(show, hide_index=True, width="stretch", column_config={
+        **{name: st.column_config.TextColumn(name, help=FC_HELP) for name in fc_cols},
         "Model probability": st.column_config.NumberColumn(format="percent"),
         "Final probability": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
         "vs average": st.column_config.NumberColumn(format="percent"),
         "1-month return": st.column_config.NumberColumn(format="percent"),
         "Volume vs 50-day": st.column_config.NumberColumn(format="%.1fx"),
     })
+    if FC_HORIZONS:
+        st.caption("**Expected return (chance up)**: e.g. +2.1% (58%) means the models expect about +2.1% "
+                   "on average over that many trading days, with a 58% chance the price is higher at the end. "
+                   "Even a good forecast is often wrong for a single stock; see the Backtest page.")
     st.download_button("⬇️ Download CSV", show.to_csv(index=False).encode(),
                        f"stock-pulse-{exchange}-{scan.as_of:%Y%m%d}.csv", "text/csv")
 
     with st.expander("All scanned stocks (price & volume model only)"):
-        rest = table[["symbol", "company", "sector", "heat", "p_technical"]].sort_values("p_technical", ascending=False)
+        rest = table.sort_values("p_technical", ascending=False)
+        rest = pd.DataFrame({"Symbol": rest["symbol"], "Company": rest["company"], "Sector": rest["sector"],
+                             "Heat": rest["heat"], "Model probability": rest["p_technical"],
+                             **forecast_columns(rest)})
         st.dataframe(rest, hide_index=True, width="stretch",
-                     column_config={"p_technical": st.column_config.NumberColumn("Model probability", format="percent")})
+                     column_config={"Model probability": st.column_config.NumberColumn(format="percent")})
 
 elif page == "Deep dive":
     st.title("Deep dive")
@@ -172,6 +196,12 @@ elif page == "Deep dive":
     c2.metric("Model probability", pct(row["p_technical"]))
     c3.metric("Heat", f"{row['heat']:.0f} / 100")
     c4.metric("Sources agreeing", f"{combo['agree_count']} / {combo['sources_available']}")
+    if FC_HORIZONS:
+        cols = st.columns(len(FC_HORIZONS))
+        for c, h in zip(cols, FC_HORIZONS):
+            e, p = row[f"exp_ret_{h}"], row[f"p_up_{h}"]
+            c.metric(f"Expected, {forecast.label(h)}", "–" if pd.isna(e) else f"{e:+.1%}",
+                     None if pd.isna(p) else f"{p:.0%} chance up", delta_color="off", help=FC_HELP)
     for f in combo["red_flags"]:
         st.error(f"⚠️ {f}")
     if not research:
@@ -289,6 +319,32 @@ elif page == "Backtest":
     imp = rep.importance.head(12).rename(index=FEATURE_LABELS)[::-1]
     r.plotly_chart(px.bar(x=imp.values, y=imp.index, orientation="h", title="What the model relies on",
                           labels={"x": "Importance", "y": ""}), width="stretch")
+
+    fr = getattr(scan, "forecast", None)
+    if fr is not None and not fr.summary.empty:
+        st.subheader("Expected-return forecasts (5, 20, 30, 60 days)")
+        st.caption("Tested the same way, on years the models never saw. **Rank correlation** shows whether "
+                   "stocks forecast to do better really did (0 = no skill; 0.03-0.08 is useful for stocks). "
+                   "**Top 10 by expected return** buys the 10 highest forecasts every 20 days and holds "
+                   "for the period. Compare *Avg predicted* with what the top 10 actually returned.")
+        st.dataframe(fr.summary, hide_index=True, width="stretch", column_config={
+            "Chance of rising: skill (AUC)": st.column_config.NumberColumn(format="%.3f"),
+            "Expected return: rank correlation": st.column_config.NumberColumn(format="%.3f"),
+            "Top 10 by expected return": st.column_config.NumberColumn(format="percent"),
+            "All stocks": st.column_config.NumberColumn(format="percent"),
+            "Avg predicted (top 10)": st.column_config.NumberColumn(format="percent"),
+            "Top 10 rose": st.column_config.NumberColumn(format="percent"),
+            "Avg chance shown (top 10)": st.column_config.NumberColumn(format="percent"),
+        })
+        if fr.calibration:
+            h = st.selectbox("Forecast check for", list(fr.calibration), format_func=forecast.label)
+            cal = fr.calibration[h]
+            ff = go.Figure()
+            ff.add_bar(x=cal["bucket"], y=cal["predicted"], name="Forecast (average)")
+            ff.add_bar(x=cal["bucket"], y=cal["actual"], name="What happened (average)")
+            ff.update_layout(barmode="group", yaxis_tickformat=".1%", xaxis_title="Stocks grouped by forecast",
+                             title=f"{forecast.label(h)}: forecast vs actual return", height=380)
+            st.plotly_chart(ff, width="stretch")
 
 elif page == "Email alerts":
     st.title("Email alerts")
