@@ -48,6 +48,7 @@ def picks_by_year(df: pd.DataFrame, col: str) -> pd.DataFrame:
         rows.append({"Year": y, "Top 10 avg return": top["fwd_ret"].mean(),
                      "All stocks avg return": sel["fwd_ret"].mean(),
                      "Top 10 rose": top["target"].mean(),
+                     "Top 10 big falls": (top["fwd_ret"] < -0.10).mean(),
                      "Ranking skill (AUC)": roc_auc_score(g["target"], g[col].fillna(g[col].median()))})
     out = pd.DataFrame(rows)
     out["Beat all"] = out["Top 10 avg return"] > out["All stocks avg return"]
@@ -61,6 +62,7 @@ def summary(name: str, yr: pd.DataFrame) -> dict:
             "Edge": (yr["Top 10 avg return"] - yr["All stocks avg return"]).mean(),
             "Years beating all": f"{int(yr['Beat all'].sum())} of {len(yr)}",
             "Top 10 rose": yr["Top 10 rose"].mean(),
+            "Top 10 fell >10%": yr["Top 10 big falls"].mean(),
             "Avg AUC": yr["Ranking skill (AUC)"].mean()}
 
 
@@ -144,12 +146,38 @@ def main():
     df["conviction"] = 100 * (df["p_nudged"] - df.groupby("date")["p_nudged"].transform("mean")) \
         + 1.5 * agree - 3 * sc["red_flags"]
 
+    # Warning signs as filters (skip the stock) instead of a probability penalty.
+    nonfin = ~fin.to_numpy(bool)
+    loss = (fa["fh_loss_2q"] == 1).to_numpy()
+    debt = (nonfin & ((fa["fh_de"] > 2) | (fa["fh_int_cov"] < 1.5))).to_numpy()
+    df["p_skip_any"] = df["p"].where(~(loss | debt))
+    df["p_skip_loss"] = df["p"].where(~loss)
+    df["p_skip_debt"] = df["p"].where(~debt)
+    z = np.log(df["p"] / (1 - df["p"])) - 0.35 * sc["red_flags"]
+    df["p_penalty"] = 1 / (1 + np.exp(-z))
+
+    print(f"\n=== Stocks with warning signs: next {HORIZON} days vs all (test years) ===")
+    rows = []
+    for name, mask in [("Two loss-making quarters", loss), ("High debt or weak interest cover", debt),
+                       ("Any warning sign", loss | debt), ("No warning sign", ~(loss | debt))]:
+        g = df[mask]
+        rows.append({"Group": name, "Share of rows": mask.mean(), "Avg return": g["fwd_ret"].mean(),
+                     "Rose": g["target"].mean(), "Fell >10%": (g["fwd_ret"] < -0.10).mean()})
+    rows.append({"Group": "All stocks", "Share of rows": 1.0, "Avg return": df["fwd_ret"].mean(),
+                 "Rose": df["target"].mean(), "Fell >10%": (df["fwd_ret"] < -0.10).mean()})
+    flag_table = pd.DataFrame(rows)
+    print(flag_table.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+
     methods = {
         "A. Price/volume model alone": "p",
         "B. A + dashboard nudges (fundamentals, debt, delivery)": "p_nudged",
         "B2. B ranked the dashboard's way (conviction)": "conviction",
         "C. Model retrained with Screener history": "p_rich",
         "D. Fundamentals, debt and delivery alone": "fund_only",
+        "E1. A with warning signs as a penalty (as now)": "p_penalty",
+        "E2. A, skipping stocks with any warning sign": "p_skip_any",
+        "E3. A, skipping two loss-making quarters only": "p_skip_loss",
+        "E4. A, skipping high debt / weak interest cover only": "p_skip_debt",
     }
     out = Path(a.out)
     out.mkdir(exist_ok=True)
@@ -182,6 +210,7 @@ def main():
     sums.to_csv(out / f"fundamentals_summary_{a.exchange}_h{HORIZON}.csv", index=False)
     yearly.to_csv(out / f"fundamentals_yearly_{a.exchange}_h{HORIZON}.csv", index=False)
     ic.to_csv(out / f"fundamentals_ic_{a.exchange}_h{HORIZON}.csv", index=False)
+    flag_table.to_csv(out / f"warning_signs_{a.exchange}_h{HORIZON}.csv", index=False)
     print(f"\nSaved to {out}/ ({time.time() - t0:.0f}s)")
 
 

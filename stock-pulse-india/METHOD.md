@@ -42,7 +42,9 @@ The nudges are kept small on purpose: together they can move a probability by a 
 
 **Warning signs** (fraud, investigations, pledged shares, promoters selling 3+ points of their stake in a year, two loss-making quarters, high debt, weak interest coverage, auditor exits, defaults, short-seller reports) each pull the probability down.
 
-Stocks are **ranked** by how far they beat the average, plus a bonus for each of the 8 sources that agrees (is bullish), minus warning signs.
+Stocks are **ranked** by how far they beat the average, plus a bonus for each counted source that agrees (is bullish), minus warning signs. A source with weight 0 is shown but not counted.
+
+**Company figures and debt are set to 0 by default.** Tested on 2019–2026 (below), their nudges made the picks worse at 20, 60 and 120 days. They're shown instead as a separate **Business quality** score (0–100), as information for long-term holders. Their warning signs, such as two loss-making quarters, still count.
 
 ### Expected return over 5, 20, 30 and 60 days
 
@@ -81,6 +83,15 @@ What this means:
 | D. Fundamentals, debt and delivery alone | 1.58% | 1.94% | −0.36% | 3 of 8 |
 
 **Verdict:** for 20-day moves, none of the Screener figures predicted returns reliably. Every figure's average rank correlation with the next 20 days' return was between −0.03 and +0.02, and none was statistically significant. Adding them didn't improve the picks and probably diluted the price model's small edge. The best hints were rising delivery %, improving operating margins and EPS growth (slightly positive). Low debt and high interest coverage were slightly *negative*: leveraged companies did better in this period. Fundamentals usually matter over longer holding periods than 20 days, and this test doesn't cover that. Promoter and institutional holdings are left out because Screener only has three years of them. Screener's history includes later restatements, and the list is today's large companies, so all methods are flattered a little.
+
+**Warning signs as a filter (tested December 2026).** Stocks with two loss-making quarters, high debt or weak interest cover rose *more* on average in 2019–2026: +3.3% against +1.8% over 20 days, and +10.8% against +5.5% over 60 days. They also crashed far more often: 13% fell more than 10% in 20 days, against 7% of other stocks, and 19% for loss-makers. Their warnings mark higher risk, not lower returns. Keeping them out of the price model's top 10 had this effect:
+
+| Holding | Top 10 return, keeping them | Top 10 return, skipping them | Top 10 that fell >10%, keeping | Top 10 that fell >10%, skipping |
+|---|---|---|---|---|
+| 20 days | 2.18% | 2.02% | 8.6% | 7.3% |
+| 60 days | 5.67% | 4.96% | 16.2% | 14.7% |
+
+The dashboard's warning penalty removes them from the top picks in almost exactly the same way. It is kept as a safety choice: it gives up a little return for fewer big falls. To favour return instead, set "Penalty per warning sign" to 0 in the sidebar.
 
 ### Honest limits
 

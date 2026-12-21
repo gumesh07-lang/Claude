@@ -23,10 +23,22 @@ NUDGE = 0.15
 RED_FLAG_PENALTY = 0.35
 AGREE_THRESHOLD = 0.15  # a source "agrees" (bullish) above this score
 
+# Company figures and debt are 0 by default: tested on 2019-2026 (check_fundamentals.py),
+# their nudges made the picks worse at 20, 60 and 120 days. They're still shown,
+# as the separate "Business quality" score, and their warning signs still count.
 DEFAULT_WEIGHTS = {
-    "fundamentals": 1.0, "debt": 0.7, "analysts": 0.8, "delivery": 0.6,
+    "fundamentals": 0.0, "debt": 0.0, "analysts": 0.8, "delivery": 0.6,
     "filings": 0.6, "news": 0.8, "forums": 0.4,
 }
+QUALITY_SOURCES = ("fundamentals", "debt")
+
+
+def quality_score(research: dict[str, SourceResult]) -> float:
+    """Business quality, 0-100, from company figures and debt. Information for
+    long-term holders; it doesn't move the probability."""
+    vals = [research[s].score for s in QUALITY_SOURCES
+            if s in research and research[s].confidence > 0]
+    return float(50 * (np.mean(vals) + 1)) if vals else float("nan")
 
 
 def logit(p: float) -> float:
@@ -63,7 +75,8 @@ def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResul
     flags = sorted(set(flags))
     x -= red_flag_penalty * len(flags)
     p_final = sigmoid(x)
-    available = [s for s in SOURCES if s in votes]
+    # Only sources that count (weight above 0) can agree; the rest are shown, not counted.
+    available = [s for s in SOURCES if s in votes and (s == "technical" or weights.get(s, 0.0) > 0)]
     agree = [s for s in available if votes[s] > AGREE_THRESHOLD]
     edge = p_final - base_rate
     return {
@@ -75,6 +88,7 @@ def combine_one(p_tech: float, base_rate: float, research: dict[str, SourceResul
         "votes": votes,
         "contributions": contributions,
         "red_flags": flags,
+        "quality": quality_score(research),
         # Ranking: beat the average by a lot, with many independent sources agreeing.
         "conviction": 100 * edge + 1.5 * len(agree) - 3 * len(flags),
     }
