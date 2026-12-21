@@ -11,7 +11,7 @@ Settings come from environment variables (or Streamlit secrets in the app):
 
 Criteria (also adjustable in the dashboard):
   ALERT_MIN_PROB  minimum final probability, default 0.60
-  ALERT_MIN_AGREE minimum number of agreeing sources, default 5
+  ALERT_MIN_AGREE minimum number of agreeing sources, default 4
   ALERT_MAX_PICKS at most this many stocks, default 10
   ALERT_ALLOW_FLAGS  "1" to include stocks with warning signs (default: excluded)
 """
@@ -37,7 +37,7 @@ def state_file() -> Path:
 @dataclass
 class AlertCriteria:
     min_prob: float = 0.60
-    min_agree: int = 5
+    min_agree: int = 4
     max_picks: int = 10
     allow_flags: bool = False
 
@@ -45,7 +45,7 @@ class AlertCriteria:
     def from_env(cls, env=os.environ) -> "AlertCriteria":
         return cls(
             min_prob=float(env.get("ALERT_MIN_PROB", 0.60)),
-            min_agree=int(env.get("ALERT_MIN_AGREE", 5)),
+            min_agree=int(env.get("ALERT_MIN_AGREE", 4)),
             max_picks=int(env.get("ALERT_MAX_PICKS", 10)),
             allow_flags=env.get("ALERT_ALLOW_FLAGS", "0").lower() in ("1", "true", "yes"),
         )
@@ -117,8 +117,8 @@ def build_email(picks: pd.DataFrame, base_rate: float, as_of: pd.Timestamp, exch
 
     intro = (f"{exchange} scan, data up to {as_of:%d %b %Y}. Probability that the price is higher in "
              f"{horizon} trading days; the average stock is {base_rate:.0%}.")
-    rule = (f"Criteria: probability at least {criteria.min_prob:.0%}, at least {criteria.min_agree} of 8 "
-            f"sources agreeing{'' if criteria.allow_flags else ', no warning signs'}.")
+    rule = (f"Criteria: probability at least {criteria.min_prob:.0%}, at least {criteria.min_agree} "
+            f"counted sources agreeing{'' if criteria.allow_flags else ', no warning signs'}.")
 
     lines = [subject, "", intro, rule, ""]
     if demo:

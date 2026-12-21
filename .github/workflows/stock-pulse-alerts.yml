@@ -33,7 +33,7 @@ jobs:
       SMTP_HOST: ${{ vars.SMTP_HOST || 'smtp.gmail.com' }}
       SMTP_PORT: ${{ vars.SMTP_PORT || '587' }}
       ALERT_MIN_PROB: ${{ vars.ALERT_MIN_PROB || '0.60' }}
-      ALERT_MIN_AGREE: ${{ vars.ALERT_MIN_AGREE || '5' }}
+      ALERT_MIN_AGREE: ${{ vars.ALERT_MIN_AGREE || '4' }}
       ALERT_MAX_PICKS: ${{ vars.ALERT_MAX_PICKS || '10' }}
       ALERT_STATE_FILE: ${{ github.workspace }}/.alert-state/last_alert.json
     steps:

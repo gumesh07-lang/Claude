@@ -58,7 +58,9 @@ top_k = st.sidebar.slider("Stocks to research in depth", 10, 60, 30, step=5)
 page = st.sidebar.radio("Screen", ["Top picks", "Deep dive", "Backtest", "Email alerts", "Method"])
 
 with st.sidebar.expander("Source weights", expanded=False):
-    st.caption("How strongly each source nudges the probability. 0 = ignore.")
+    st.caption("How strongly each source nudges the probability. 0 = ignore (a source at 0 is "
+               "still shown, but doesn't count towards 'sources agreeing'). Company figures and debt "
+               "are 0 by default: in testing they made the picks worse (see Method).")
     weights = {s: st.slider(SOURCE_LABELS[s], 0.0, 2.0, DEFAULT_WEIGHTS[s], 0.1, key=f"w_{s}")
                for s in DEFAULT_WEIGHTS}
     penalty = st.slider("Penalty per warning sign", 0.0, 1.0, RED_FLAG_PENALTY, 0.05)
@@ -155,6 +157,7 @@ if page == "Top picks":
         "vs average": res["edge"], "Sources agreeing": res["agree_count"].astype(str) + " / "
         + res["sources_available"].astype(str),
         "Warning signs": res["red_flags"].map(lambda f: "; ".join(f) if f else ""),
+        "Business quality": res["quality"],
         "1-month return": res["ret_20d"], "Volume vs 50-day": res["vol_ratio_5_50"],
     })
     fc_cols = forecast_columns(res)
@@ -165,6 +168,11 @@ if page == "Top picks":
         "Model probability": st.column_config.NumberColumn(format="percent"),
         "Final probability": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
         "vs average": st.column_config.NumberColumn(format="percent"),
+        "Business quality": st.column_config.ProgressColumn(
+            format="%.0f", min_value=0, max_value=100,
+            help="0-100 from company figures and debt (Screener.in). For long-term holders: it does not "
+                 "move the probability, because over 20-120 days these figures didn't improve the picks "
+                 "in testing (see Method)."),
         "1-month return": st.column_config.NumberColumn(format="percent"),
         "Volume vs 50-day": st.column_config.NumberColumn(format="%.1fx"),
     })
@@ -196,6 +204,9 @@ elif page == "Deep dive":
     c2.metric("Model probability", pct(row["p_technical"]))
     c3.metric("Heat", f"{row['heat']:.0f} / 100")
     c4.metric("Sources agreeing", f"{combo['agree_count']} / {combo['sources_available']}")
+    if not pd.isna(combo["quality"]):
+        st.caption(f"**Business quality: {combo['quality']:.0f} / 100** (company figures and debt; "
+                   "information for long-term holders, not part of the probability).")
     if FC_HORIZONS:
         cols = st.columns(len(FC_HORIZONS))
         for c, h in zip(cols, FC_HORIZONS):
@@ -361,7 +372,7 @@ elif page == "Email alerts":
     c1, c2, c3, c4 = st.columns(4)
     crit = alerts.AlertCriteria(
         min_prob=c1.slider("Minimum probability", 0.50, 0.85, default.min_prob, 0.01, format="%.2f"),
-        min_agree=c2.slider("Sources agreeing (of 8)", 0, 8, default.min_agree),
+        min_agree=c2.slider("Sources agreeing", 0, 8, default.min_agree),
         max_picks=c3.slider("At most", 1, 30, default.max_picks),
         allow_flags=c4.toggle("Include stocks with warning signs", default.allow_flags),
     )

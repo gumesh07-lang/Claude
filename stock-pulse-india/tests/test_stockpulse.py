@@ -121,3 +121,18 @@ def test_walk_forward_report_has_years():
     assert scan.avg_prob == pytest.approx(scan.scores["p_technical"].mean())
     table = combine_all(scan.scores, None, scan.research)
     assert abs(table["edge"].mean()) < 0.1
+
+
+def test_zero_weight_sources_shown_not_counted():
+    from stockpulse.combine import DEFAULT_WEIGHTS, combine_one
+    from stockpulse.research import SourceResult
+    research = {"fundamentals": SourceResult("fundamentals", score=0.9, confidence=1.0),
+                "debt": SourceResult("debt", score=-0.5, confidence=1.0),
+                "news": SourceResult("news", score=0.8, confidence=1.0)}
+    assert DEFAULT_WEIGHTS["fundamentals"] == 0 and DEFAULT_WEIGHTS["debt"] == 0
+    c = combine_one(0.55, 0.55, research)
+    assert "fundamentals" in c["votes"]                       # still shown
+    assert c["agreeing"] == ["news"]                          # but not counted
+    assert c["sources_available"] == 2                        # technical + news
+    assert abs(c["quality"] - 50 * (1 + (0.9 - 0.5) / 2)) < 1e-9
+    assert c["contributions"]["fundamentals"] == 0

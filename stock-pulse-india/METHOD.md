@@ -42,7 +42,9 @@ The nudges are kept small on purpose: together they can move a probability by a 
 
 **Warning signs** (fraud, investigations, pledged shares, promoters selling 3+ points of their stake in a year, two loss-making quarters, high debt, weak interest coverage, auditor exits, defaults, short-seller reports) each pull the probability down.
 
-Stocks are **ranked** by how far they beat the average, plus a bonus for each of the 8 sources that agrees (is bullish), minus warning signs.
+Stocks are **ranked** by how far they beat the average, plus a bonus for each counted source that agrees (is bullish), minus warning signs. A source with weight 0 is shown but not counted.
+
+**Company figures and debt are set to 0 by default.** Tested on 2019–2026 (below), their nudges made the picks worse at 20, 60 and 120 days. They're shown instead as a separate **Business quality** score (0–100), as information for long-term holders. Their warning signs, such as two loss-making quarters, still count.
 
 ### Expected return over 5, 20, 30 and 60 days
 
