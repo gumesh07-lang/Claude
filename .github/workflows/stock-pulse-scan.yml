@@ -51,6 +51,8 @@ jobs:
         env:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+        env:
+          STOCKPULSE_DEALS_FILE: ${{ runner.temp }}/track/deals.csv
         run: python -W ignore publish_scan.py --out "$RUNNER_TEMP/scan-out" --track "$RUNNER_TEMP/track/picks.csv"
 
       - name: Publish to the scan-data branch
@@ -71,7 +73,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           printf '# Stock Pulse India pick log\n\nEach daily scan adds its picks to picks.csv and fills in the real returns of\nearlier picks; summary.csv is the track record so far. Written by the\n"Stock Pulse daily scan" workflow. Do not edit.\n' > README.md
-          git add picks.csv summary.csv README.md
+          git add picks.csv summary.csv README.md $(ls deals.csv 2>/dev/null)
           if git diff --cached --quiet; then echo "No change"; exit 0; fi
           git commit -q -m "Pick log $(date -u +%Y-%m-%d)"
           git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:pick-log
