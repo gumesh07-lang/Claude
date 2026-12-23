@@ -1,9 +1,9 @@
 Exchange,Period,Days graded,Days logged
-BSE,5 days,0,2
-BSE,20 days,0,2
-BSE,30 days,0,2
-BSE,60 days,0,2
-NSE,5 days,0,2
-NSE,20 days,0,2
-NSE,30 days,0,2
-NSE,60 days,0,2
+BSE,5 days,0,3
+BSE,20 days,0,3
+BSE,30 days,0,3
+BSE,60 days,0,3
+NSE,5 days,0,3
+NSE,20 days,0,3
+NSE,30 days,0,3
+NSE,60 days,0,3
