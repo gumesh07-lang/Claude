@@ -96,6 +96,14 @@ Picks that are new since the last alert are marked **NEW**, and stocks that stop
   To run it every weekday after the market closes, use cron on Mac or Linux, or Task Scheduler on Windows.
 - **On GitHub, free, with no computer left on.** The workflow `.github/workflows/stock-pulse-alerts.yml` runs a live scan at 4:47 pm IST every weekday. It stays off until you add three repository **secrets** under *Settings → Secrets and variables → Actions*: `SMTP_USER`, `SMTP_PASSWORD` and `ALERT_TO`. To change the criteria, add **variables** on the same page: `ALERT_MIN_PROB`, `ALERT_MIN_AGREE`, `ALERT_MAX_PICKS` and `ALERT_EXCHANGE`. To try it straight away, open *Actions → Stock Pulse alerts → Run workflow*. GitHub pauses scheduled workflows in a repository that has had no activity for 60 days. Re-enable it on the Actions tab.
 
+## Portfolio tracker
+
+`portfolio_tracker.py` turns a list of holdings into prices, trend labels and add, sell and exit levels, for a private tracker page. This repository is public, so **never commit your holdings**: `.private/` is ignored by git for that purpose. `check_portfolio_rules.py` tests the rules on 10 years of prices. They keep decisions consistent; they don't predict.
+
+```bash
+python portfolio_tracker.py ../.private/holdings.json ../.private/db
+```
+
 ## Project layout
 
 ```

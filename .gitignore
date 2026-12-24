@@ -7,3 +7,6 @@ __pycache__/
 # Never commit email passwords
 stock-pulse-india/.streamlit/secrets.toml
 .streamlit/secrets.toml
+
+# Private holdings used by the portfolio tracker (this repository is public)
+.private/
