@@ -1,0 +1,80 @@
+import json
+
+import pandas as pd
+import pytest
+
+import portfolio_tracker as pt
+
+BASE = {"close": 100, "sma50": 95, "sma200": 90, "rsi": 55, "hi52": 110, "lo52": 70, "lo20": 80}
+
+
+def sig(stance="core", weight=0.05, **kw):
+    return pt.signal({**BASE, **kw}, stance, weight)
+
+
+@pytest.mark.parametrize("kw,stance,weight,action,trend", [
+    ({}, "core", .05, "HOLD", "up"),
+    ({"close": 95.5}, "core", .05, "ADD ON DIP", "up"),
+    ({"close": 95.5}, "trade", .05, "HOLD", "up"),        # never add to a trade
+    ({"close": 120}, "core", .05, "HOLD", "up"),          # stretched alone is no reason to sell
+    ({"close": 120}, "core", .12, "TRIM", "up"),          # too big is
+    ({"close": 85, "sma50": 88}, "core", .05, "WAIT", "down"),
+    ({"close": 85, "sma50": 88}, "trade", .05, "REDUCE", "down"),
+    ({"close": 71, "sma50": 80}, "core", .05, "REVIEW", "down"),
+    ({"close": 71, "sma50": 80}, "diversifier", .05, "HOLD", "down"),
+    ({"sma200": None}, "core", .05, "HOLD", "new"),
+    ({"close": 71}, "exit", .05, "SELL", "weakening"),
+])
+def test_actions(kw, stance, weight, action, trend):
+    s = sig(stance, weight, **kw)
+    assert (s["action"], s["trend"]) == (action, trend)
+    assert s["why"]
+
+
+def test_levels_sit_on_the_right_side_of_the_price():
+    s = sig()
+    assert s["stop"] < s["buy"] < 100
+    d = sig(close=85, sma50=88)
+    assert d["stop"] < 85 < 90 < d["buy"]              # add only above the 200-day average
+    assert sig("trade", close=85, sma50=82)["stop"] == 82
+    assert sig("trade", close=85, sma50=88)["stop"] < 80
+
+
+def test_changes_reports_new_actions_and_crossed_levels_once():
+    old = {"stocks": {"A": {"date": "1", "close": 100, "action": "HOLD", "stop": 90, "sell": None}}}
+    n = {"date": "2", "close": 89, "prev": 100, "action": "WAIT", "why": "w", "stop": 80, "sell": None}
+    assert len(pt.changes(old, {"stocks": {"A": n}})) == 3        # action, exit level, big move
+    assert pt.changes(old, {"stocks": {"A": {**n, "date": "1"}}}) == []   # same day: nothing new
+    assert pt.changes(None, {"stocks": {"A": n}}) == []
+
+
+def test_rsi_extremes():
+    assert pt.rsi(pd.Series(range(1, 60), dtype=float)).iloc[-1] == 100
+    assert pt.rsi(pd.Series(range(60, 1, -1), dtype=float)).iloc[-1] < 1
+
+
+def test_run_keeps_going_when_one_source_fails():
+    idx = pd.bdate_range("2025-01-01", periods=300)
+    c = pd.Series(range(100, 400), index=idx, dtype=float)
+    df = pd.DataFrame({"High": c, "Low": c, "Close": c})
+
+    def prices(t):
+        if t == "BAD.NS":
+            raise ValueError("no data")
+        return df
+    out = pt.run({"stocks": [{"sym": "BAD", "qty": 1}, {"sym": "OK", "qty": 1}],
+                  "funds": [{"key": "f", "code": 1, "units": 2}]},
+                 prices, lambda code: ("Fund", c))
+    assert list(out["stocks"]) == ["OK"] and len(out["failed"]) == 1
+    assert out["funds"]["f"]["drawdown"] == 0 and len(out["history"]["OK"]["d"]) == 250
+    assert out["total"] == 399 * 3
+    json.dumps(out, allow_nan=False)
+
+
+def test_snapshot_counts_a_failed_price_at_cost():
+    m = {"stocks": {"A": {"date": "2026-01-02", "close": 10, "action": "HOLD"}}, "funds": {},
+         "history": {}, "failed": ["B"]}
+    s = pt.snapshot({"stocks": [{"sym": "A", "qty": 2, "avg": 5}, {"sym": "B", "qty": 3, "avg": 7}],
+                     "funds": [{"key": "f", "units": 1, "invested": 50}]}, m)
+    assert (s["stocks"], s["funds"], s["total"], s["invested"]) == (41, 50, 91, 81)
+    assert s["date"] == "2026-01-02"
