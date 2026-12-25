@@ -46,11 +46,20 @@ def yahoo(ticker: str, years: int = 2) -> pd.DataFrame:
             break
         time.sleep(2 ** attempt)
     r.raise_for_status()
-    res = r.json()["chart"]["result"][0]
+    return parse_yahoo(r.json()["chart"]["result"][0])
+
+
+def parse_yahoo(res: dict) -> pd.DataFrame:
     q = res["indicators"]["quote"][0]
     df = pd.DataFrame({k.title(): q[k] for k in ("open", "high", "low", "close", "volume")},
                       index=pd.to_datetime(res["timestamp"], unit="s", utc=True)
                       .tz_convert(IST).tz_localize(None).normalize())
+    # Overnight, Yahoo can leave the latest close empty while its summary still has it.
+    meta = res.get("meta", {})
+    if len(df) and pd.isna(df["Close"].iloc[-1]) and meta.get("regularMarketPrice"):
+        traded = datetime.fromtimestamp(meta["regularMarketTime"], IST).date()
+        if traded == df.index[-1].date():
+            df.iloc[-1, df.columns.get_loc("Close")] = meta["regularMarketPrice"]
     df = df.dropna(subset=["Close"])
     return df[~df.index.duplicated(keep="last")]
 
@@ -150,7 +159,7 @@ def changes(old: dict | None, new: dict) -> list[str]:
     msgs = []
     for sym, n in new["stocks"].items():
         o = (old or {}).get("stocks", {}).get(sym)
-        if not o or o["date"] == n["date"]:
+        if not o or n["date"] <= o["date"]:     # nothing new, or a late price feed
             continue
         c, was = n["close"], o["close"]
         if o["action"] != n["action"]:

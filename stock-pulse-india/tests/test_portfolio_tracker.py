@@ -78,3 +78,20 @@ def test_snapshot_counts_a_failed_price_at_cost():
                      "funds": [{"key": "f", "units": 1, "invested": 50}]}, m)
     assert (s["stocks"], s["funds"], s["total"], s["invested"]) == (41, 50, 91, 81)
     assert s["date"] == "2026-01-02"
+
+
+def test_empty_latest_close_is_filled_only_from_the_same_day():
+    day = 86400
+    res = {"timestamp": [1797997500, 1798083900],
+           "indicators": {"quote": [{k: [1.0, 2.0] for k in ("open", "high", "low", "volume")}
+                                    | {"close": [1.5, None]}]},
+           "meta": {"regularMarketPrice": 1.8, "regularMarketTime": 1798106400}}
+    assert list(pt.parse_yahoo(res)["Close"]) == [1.5, 1.8]
+    res["meta"]["regularMarketTime"] -= day
+    assert list(pt.parse_yahoo(res)["Close"]) == [1.5]
+
+
+def test_older_prices_are_not_news():
+    row = {"close": 100, "prev": 100, "action": "HOLD", "why": "w", "stop": 90, "sell": None}
+    assert pt.changes({"stocks": {"A": {**row, "date": "2026-01-02"}}},
+                      {"stocks": {"A": {**row, "date": "2026-01-01", "action": "WAIT"}}}) == []
