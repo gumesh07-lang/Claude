@@ -1,9 +1,9 @@
-Exchange,Period,Days graded,Days logged
-BSE,5 days,0,5
-BSE,20 days,0,5
-BSE,30 days,0,5
-BSE,60 days,0,5
-NSE,5 days,0,5
-NSE,20 days,0,5
-NSE,30 days,0,5
-NSE,60 days,0,5
+Exchange,Period,Days graded,Days logged,Top 10 avg return,All stocks avg return,Edge,Days top 10 beat all,Top 10 rose,Chance up shown (top 10),Forecast (top 10),Forecast rank correlation
+BSE,5 days,1,6,-0.0107515,-0.0156091,0.00485753,1,0.4,0.52068,0.00474597,0.297789
+BSE,20 days,0,6,,,,,,,,
+BSE,30 days,0,6,,,,,,,,
+BSE,60 days,0,6,,,,,,,,
+NSE,5 days,1,6,-0.014839,-0.0153241,0.00048517,1,0.3,0.527787,0.0046015,-0.00343918
+NSE,20 days,0,6,,,,,,,,
+NSE,30 days,0,6,,,,,,,,
+NSE,60 days,0,6,,,,,,,,
