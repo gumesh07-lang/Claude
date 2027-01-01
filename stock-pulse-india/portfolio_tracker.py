@@ -66,11 +66,55 @@ def parse_yahoo(res: dict) -> pd.DataFrame:
 
 def fund_nav(code: int) -> tuple[str, pd.Series]:
     """Scheme name and NAV history (AMFI data, served by mfapi.in)."""
-    r = requests.get(f"https://api.mfapi.in/mf/{code}", timeout=60)
-    r.raise_for_status()
+    for tries_left in (2, 1, 0):     # it often hangs, then answers at once when asked again
+        try:
+            r = requests.get(f"https://api.mfapi.in/mf/{code}", timeout=20)
+            r.raise_for_status()
+            break
+        except requests.RequestException:
+            if not tries_left:
+                raise
     j = r.json()
     s = pd.Series({pd.to_datetime(d["date"], format="%d-%m-%Y"): float(d["nav"]) for d in j["data"]})
     return j["meta"]["scheme_name"], s[s > 0].sort_index()
+
+
+def parse_amfi(text: str, codes: set[int]) -> dict[int, pd.Series]:
+    """NAVs of the wanted schemes in an AMFI report. Columns are found by name: their order varies."""
+    rows, col = {}, None
+    for line in text.splitlines():
+        cells = [x.strip() for x in line.split(";")]
+        if cells[0] == "Scheme Code":
+            col = {name: n for n, name in enumerate(cells)}
+        elif col and len(cells) == len(col) and cells[0].isdigit() and int(cells[0]) in codes:
+            nav = pd.to_numeric(cells[col["Net Asset Value"]], errors="coerce")
+            if nav > 0:     # "N.A." and 0 are not prices
+                day = pd.to_datetime(cells[col["Date"]], format="%d-%b-%Y")
+                rows.setdefault(int(cells[0]), {})[day] = float(nav)
+    if col is None:
+        raise ValueError("AMFI sent something other than its NAV report")
+    return {code: pd.Series(navs).sort_index() for code, navs in rows.items()}
+
+
+def amfi_navs(codes: set[int], since: pd.Timestamp) -> dict[int, pd.Series]:
+    """Official NAVs from `since` (at most 60 days back) to today. mfapi.in can lag by days."""
+    today = pd.Timestamp(datetime.now(IST).date())
+    start = max(since, today - pd.Timedelta(days=60))
+    weeks = [(d, min(d + pd.Timedelta(days=6), today)) for d in pd.date_range(start, today, freq="7D")]
+
+    def fetch(week):    # the report covers every fund in India, so ask for a week at a time
+        r = requests.get("https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx", timeout=60,
+                         params={"frmdt": f"{week[0]:%d-%b-%Y}", "todt": f"{week[1]:%d-%b-%Y}"})
+        r.raise_for_status()
+        return parse_amfi(r.text, codes)
+    with ThreadPoolExecutor(3) as pool:
+        parts = list(pool.map(fetch, weeks))
+    return {c: pd.concat([p[c] for p in parts if c in p]) for c in codes if any(c in p for p in parts)}
+
+
+def add_recent(s: pd.Series, recent: pd.Series | None) -> pd.Series:
+    """History with the official recent NAVs added; the official figure wins on a shared date."""
+    return s if recent is None else recent.combine_first(s).sort_index()
 
 
 def rsi(close: pd.Series, n: int = 14) -> pd.Series:
@@ -192,13 +236,21 @@ def attempt(fn, arg):
         return e
 
 
-def run(holdings: dict, stock_prices=yahoo, navs=fund_nav) -> dict:
+def run(holdings: dict, stock_prices=yahoo, navs=fund_nav, recent_navs=amfi_navs) -> dict:
     out = {"at": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "stocks": {}, "funds": {},
            "history": {}, "failed": []}
     tickers = [h.get("ticker", h["sym"] + ".NS") for h in holdings["stocks"]] + ["^NSEI"]
     with ThreadPoolExecutor(4) as pool:
         got_stocks = list(pool.map(lambda t: attempt(stock_prices, t), tickers))
         got_funds = list(pool.map(lambda f: attempt(navs, f["code"]), holdings["funds"]))
+
+    recent = {}
+    last = [got[1].index[-1] for got in got_funds if not isinstance(got, Exception)]
+    if last:
+        recent = attempt(lambda since: recent_navs({f["code"] for f in holdings["funds"]}, since), min(last))
+        if isinstance(recent, Exception):
+            out["failed"].append(f"AMFI (fund prices may be old): {type(recent).__name__}: {recent}"[:200])
+            recent = {}
 
     def need(x):
         if isinstance(x, Exception):
@@ -214,6 +266,7 @@ def run(holdings: dict, stock_prices=yahoo, navs=fund_nav) -> dict:
     for f, got in zip(holdings["funds"], got_funds):
         try:
             name, s = need(got)
+            s = add_recent(s, recent.get(f["code"]))
             peak = float(s.tail(250).max())
             out["funds"][f["key"]] = {
                 "name": name, "date": s.index[-1].strftime("%Y-%m-%d"), "nav": float(s.iloc[-1]),

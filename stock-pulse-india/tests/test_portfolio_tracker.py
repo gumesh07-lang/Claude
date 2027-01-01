@@ -64,7 +64,7 @@ def test_run_keeps_going_when_one_source_fails():
         return df
     out = pt.run({"stocks": [{"sym": "BAD", "qty": 1}, {"sym": "OK", "qty": 1}],
                   "funds": [{"key": "f", "code": 1, "units": 2}]},
-                 prices, lambda code: ("Fund", c))
+                 prices, lambda code: ("Fund", c), lambda codes, since: {})
     assert list(out["stocks"]) == ["OK"] and len(out["failed"]) == 1
     assert out["funds"]["f"]["drawdown"] == 0 and len(out["history"]["OK"]["d"]) == 250
     assert out["total"] == 399 * 3
@@ -95,3 +95,39 @@ def test_older_prices_are_not_news():
     row = {"close": 100, "prev": 100, "action": "HOLD", "why": "w", "stop": 90, "sell": None}
     assert pt.changes({"stocks": {"A": {**row, "date": "2026-01-02"}}},
                       {"stocks": {"A": {**row, "date": "2026-01-01", "action": "WAIT"}}}) == []
+
+
+AMFI = """Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date
+
+Open Ended Schemes ( Equity Scheme - Small Cap Fund )
+1;Fund;Regular Plan;Growth;X;;11.5;30-Dec-2026
+1;Fund;Regular Plan;Growth;X;;12.0;31-Dec-2026
+1;Fund;Regular Plan;Growth;X;;N.A.;01-Jan-2027
+2;Other;Regular Plan;Growth;X;;99;31-Dec-2026
+"""
+
+
+def test_amfi_report_is_read_by_column_name():
+    got = pt.parse_amfi(AMFI, {1})
+    assert list(got) == [1] and list(got[1]) == [11.5, 12.0]
+    assert got[1].index[-1] == pd.Timestamp("2026-12-31")
+    moved = "Scheme Code;Net Asset Value;Date\n1;12.0;31-Dec-2026"
+    assert pt.parse_amfi(moved, {1})[1].iloc[-1] == 12.0
+    with pytest.raises(ValueError):
+        pt.parse_amfi("<html>blocked</html>", {1})
+
+
+def test_amfi_fills_in_days_the_history_source_is_missing():
+    old = pd.Series([10.0, 11.0], index=pd.to_datetime(["2026-12-24", "2026-12-30"]))
+    run = lambda recent: pt.run(  # noqa: E731
+        {"stocks": [], "funds": [{"key": "f", "code": 1, "units": 2}]},
+        lambda t: pd.DataFrame({"Close": old}), lambda code: ("Fund", old), recent)
+    out = run(lambda codes, since: pt.parse_amfi(AMFI, codes))
+    f = out["funds"]["f"]
+    assert (f["date"], f["nav"], f["prev"]) == ("2026-12-31", 12.0, 11.5) and not out["failed"]
+    assert out["history"]["f"]["c"] == [10.0, 11.5, 12.0]
+
+    def down(codes, since):
+        raise TimeoutError("slow")
+    out = run(down)
+    assert out["funds"]["f"]["nav"] == 11.0 and out["failed"][0].startswith("AMFI")

@@ -100,6 +100,8 @@ Picks that are new since the last alert are marked **NEW**, and stocks that stop
 
 `portfolio_tracker.py` turns a list of holdings into prices, trend labels and add, sell and exit levels, for a private tracker page. This repository is public, so **never commit your holdings**: `.private/` is ignored by git for that purpose. `check_portfolio_rules.py` tests the rules on 10 years of prices. They keep decisions consistent; they don't predict.
 
+Stock prices come from Yahoo Finance. Fund price history comes from mfapi.in, and the most recent days from AMFI's official report (`portal.amfiindia.com`), because mfapi.in can lag by several days.
+
 ```bash
 python portfolio_tracker.py ../.private/holdings.json ../.private/db
 ```
